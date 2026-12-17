@@ -36,9 +36,23 @@ interface QuickReviewModalProps {
   target: ReviewTarget;
   exam: Exam;
   classRoom?: ClassRoom;
+  classes?: ClassRoom[];
   sttMode?: SttMode;
+  onChangeActiveClass?: (classId: string) => void;
+  onGoToSettings?: () => void;
   onSave: (submission: Submission) => Promise<void>;
   onCancel: () => void;
+}
+
+function findStudentInClass(cls: ClassRoom | undefined, rawSbd: string) {
+  if (!cls || !rawSbd.trim()) return undefined;
+  const targetStt = normalizeStt(rawSbd);
+  return cls.students.find((st) => {
+    if (targetStt !== null && st.stt !== undefined && st.stt === targetStt) {
+      return true;
+    }
+    return st.sbd.trim() === rawSbd.trim();
+  });
 }
 
 const CHOICES: Choice[] = ['A', 'B', 'C', 'D'];
@@ -48,7 +62,10 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   target,
   exam,
   classRoom,
+  classes,
   sttMode = 'left2',
+  onChangeActiveClass,
+  onGoToSettings,
   onSave,
   onCancel,
 }) => {
@@ -57,6 +74,9 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   const [sbd, setSbd] = useState(initial.sbd);
   const [studentName, setStudentName] = useState(initial.studentName);
   const [className, setClassName] = useState(initial.className);
+  const [selectedClassId, setSelectedClassId] = useState(
+    initial.classId || classRoom?.id || '',
+  );
   const [part1Answers, setPart1Answers] = useState<(Choice | null)[]>(
     () => [...initial.part1Answers],
   );
@@ -78,12 +98,13 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     initial.annotatedImageBlob,
   );
 
-  // Sync state if target switches to next photo in batch queue
+  // Sync state only when switching to a different submission ID (avoid wiping edits on parent re-renders)
   useEffect(() => {
     setExamCode(target.submission.examCode);
     setSbd(target.submission.sbd);
     setStudentName(target.submission.studentName);
     setClassName(target.submission.className);
+    setSelectedClassId(target.submission.classId || classRoom?.id || '');
     setPart1Answers([...target.submission.part1Answers]);
     setPart2Answers(target.submission.part2Answers.map((q) => ({ ...q })));
     setAmbiguousItems([...target.submission.ambiguousItems]);
@@ -91,7 +112,13 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     setPreviewBlob(target.submission.annotatedImageBlob);
     setShowRosterPicker(false);
     setZoomSheet(false);
-  }, [target]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target.submission.id]);
+
+  const activeClassRoom = useMemo(
+    () => (classes && classes.find((c) => c.id === selectedClassId)) || classRoom,
+    [classes, selectedClassId, classRoom],
+  );
 
   const gradeResult = useMemo(
     () =>
@@ -119,6 +146,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
       part2Answers,
       gradeResult,
       matchedKey,
+      { sbd, studentName, className },
     ).then((artifacts) => {
       if (!cancelled && artifacts.annotatedImageBlob) {
         setPreviewBlob(artifacts.annotatedImageBlob);
@@ -136,6 +164,9 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     part1Answers,
     part2Answers,
     gradeResult,
+    sbd,
+    studentName,
+    className,
   ]);
 
   const previewUrl = useMemo(() => {
@@ -153,19 +184,31 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   const handleSbdChange = (val: string) => {
     setSbd(val);
     setManualEdited(true);
-    if (classRoom && val.trim()) {
-      const targetStt = normalizeStt(val);
-      const found = classRoom.students.find((st) => {
-        if (targetStt !== null && st.stt !== undefined && st.stt === targetStt) {
-          return true;
-        }
-        return st.sbd.trim() === val.trim();
-      });
+    if (activeClassRoom) {
+      const found = findStudentInClass(activeClassRoom, val);
       if (found) {
         setStudentName(found.name);
-        setClassName(found.className || classRoom.name);
+        setClassName(found.className || activeClassRoom.name);
+      } else {
+        setStudentName('');
+        setClassName(activeClassRoom.name);
       }
     }
+  };
+
+  const handleClassSwitch = (nextClassId: string) => {
+    setSelectedClassId(nextClassId);
+    onChangeActiveClass?.(nextClassId);
+    const nextCls = classes?.find((c) => c.id === nextClassId);
+    const found = findStudentInClass(nextCls, sbd);
+    if (found) {
+      setStudentName(found.name);
+      setClassName(found.className || nextCls?.name || '');
+    } else {
+      setStudentName('');
+      setClassName(nextCls?.name || '');
+    }
+    setManualEdited(true);
   };
 
   const togglePart1Answer = (qIdx: number, choice: Choice) => {
@@ -203,7 +246,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     try {
       const finalSub: Submission = {
         ...initial,
-        classId: initial.classId || classRoom?.id,
+        classId: selectedClassId || initial.classId || activeClassRoom?.id,
         sbd: sbd.trim(),
         studentName: studentName.trim(),
         className: className.trim(),
@@ -225,11 +268,15 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   };
 
   const availableCodes = Object.keys(exam.answerKeys).sort();
+  const matchedInActiveClass = useMemo(
+    () => Boolean(findStudentInClass(activeClassRoom, sbd)),
+    [activeClassRoom, sbd],
+  );
   const filteredStudents = useMemo(() => {
-    if (!classRoom) return [];
+    if (!activeClassRoom) return [];
     const q = rosterSearch.trim().toLowerCase();
-    if (!q) return classRoom.students.slice(0, 50);
-    return classRoom.students
+    if (!q) return activeClassRoom.students.slice(0, 50);
+    return activeClassRoom.students
       .filter(
         (st) =>
           st.name.toLowerCase().includes(q) ||
@@ -237,7 +284,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
           (st.stt !== undefined && String(st.stt).includes(q)),
       )
       .slice(0, 50);
-  }, [classRoom, rosterSearch]);
+  }, [activeClassRoom, rosterSearch]);
 
   const flaggedQuestions = useMemo(() => {
     const items: { part: 1 | 2; qIdx: number; subKey?: SubItemKey; label: string }[] = [];
@@ -291,6 +338,14 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                 {exam.part1Count}) • P2: {gradeResult.part2Score}đ
               </span>
             )}
+          </div>
+          <div
+            className={`mt-1 text-xs font-semibold ${
+              studentName.trim() ? 'text-sky-200' : 'text-amber-300'
+            }`}
+          >
+            STT {sbd.trim() || '--'} • {studentName.trim() || 'Chưa khớp tên HS'} •{' '}
+            {className.trim() ? `Lớp ${className.trim()}` : 'Chưa chọn lớp'}
           </div>
         </div>
         <button
@@ -405,6 +460,52 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
               </div>
             )}
 
+            {(!classes || classes.length === 0) ? (
+              <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+                <span>
+                  Chưa nạp danh sách lớp (0 lớp) nên chưa tự hiện Họ tên. Hãy mở đúng link riêng có{' '}
+                  <code className="font-mono font-bold">#k=...</code> hoặc vào tab Lớp &amp; CĐ.
+                </span>
+                {onGoToSettings && (
+                  <button
+                    type="button"
+                    onClick={onGoToSettings}
+                    className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                  >
+                    Nạp lớp
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2">
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-slate-600">
+                    Lớp đang đối chiếu
+                  </label>
+                  <select
+                    value={activeClassRoom?.id || ''}
+                    onChange={(e) => handleClassSwitch(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                  >
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Lớp {c.name} ({c.students.length} HS)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {matchedInActiveClass ? (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                    Đã khớp
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                    Không thấy STT {sbd.trim() || '--'} trong lớp {activeClassRoom?.name || ''}
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-500">
@@ -438,7 +539,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                     placeholder="Gõ tên hoặc chọn lớp"
                     className="min-w-0 flex-1 rounded-xl border border-slate-300 px-2.5 py-1.5 text-sm font-semibold"
                   />
-                  {classRoom && classRoom.students.length > 0 && (
+                  {activeClassRoom && activeClassRoom.students.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowRosterPicker(!showRosterPicker)}
@@ -452,7 +553,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
               </div>
             </div>
 
-            {showRosterPicker && classRoom && (
+            {showRosterPicker && activeClassRoom && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
                 <div className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
                   <Search className="h-4 w-4 text-slate-400" />
@@ -460,7 +561,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                     type="text"
                     value={rosterSearch}
                     onChange={(e) => setRosterSearch(e.target.value)}
-                    placeholder={`Tìm trong lớp ${classRoom.name}...`}
+                    placeholder={`Tìm trong lớp ${activeClassRoom.name}...`}
                     className="w-full text-xs focus:outline-none"
                   />
                 </div>
@@ -475,7 +576,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                             : st.sbd;
                         setSbd(nextId);
                         setStudentName(st.name);
-                        setClassName(st.className || classRoom.name);
+                        setClassName(st.className || activeClassRoom.name);
                         setShowRosterPicker(false);
                         setManualEdited(true);
                       }}

@@ -51,6 +51,41 @@ export const App: React.FC = () => {
     return { exList, st };
   }, []);
 
+  const tryLoadBundleFromUrlOrStorage = useCallback(async () => {
+    const [stBefore, clsBefore] = await Promise.all([
+      getOmrSettings(),
+      db.classes.toArray(),
+    ]);
+
+    let activeClsId = stBefore.activeClassId;
+    const urlKey = extractKeyFromUrlOrText(window.location.href);
+    const savedKey = localStorage.getItem(BUNDLE_KEY_STORAGE_KEY);
+    const bundleKey = urlKey || savedKey;
+
+    if (bundleKey) {
+      localStorage.setItem(BUNDLE_KEY_STORAGE_KEY, bundleKey);
+      const hasBundledClasses = clsBefore.some((c) =>
+        c.id.startsWith('cls_smas_'),
+      );
+      if (!hasBundledClasses) {
+        try {
+          const bundled = await loadBundledClassesWithKey(bundleKey);
+          if (bundled.length > 0) {
+            await db.classes.bulkPut(bundled);
+            if (!activeClsId) {
+              activeClsId = bundled[0].id;
+              await saveOmrSettings({ activeClassId: activeClsId });
+            }
+            return { activeClsId, loadedNewClasses: true };
+          }
+        } catch {
+          // Silently ignore if bundle key invalid or offline before cached
+        }
+      }
+    }
+    return { activeClsId, loadedNewClasses: false };
+  }, []);
+
   useEffect(() => {
     requestPersistentStorage();
     (async () => {
@@ -61,32 +96,7 @@ export const App: React.FC = () => {
         db.classes.toArray(),
       ]);
 
-      // Auto-decrypt & load bundled 6 SMAS classes if private key is in URL hash or localStorage
-      let activeClsId = stBefore.activeClassId;
-      const urlKey = extractKeyFromUrlOrText(window.location.href);
-      const savedKey = localStorage.getItem(BUNDLE_KEY_STORAGE_KEY);
-      const bundleKey = urlKey || savedKey;
-
-      if (bundleKey) {
-        localStorage.setItem(BUNDLE_KEY_STORAGE_KEY, bundleKey);
-        const hasBundledClasses = clsBefore.some((c) =>
-          c.id.startsWith('cls_smas_'),
-        );
-        if (!hasBundledClasses) {
-          try {
-            const bundled = await loadBundledClassesWithKey(bundleKey);
-            if (bundled.length > 0) {
-              await db.classes.bulkPut(bundled);
-              if (!activeClsId) {
-                activeClsId = bundled[0].id;
-                await saveOmrSettings({ activeClassId: activeClsId });
-              }
-            }
-          } catch {
-            // Silently ignore if bundle key invalid or offline before cached
-          }
-        }
-      }
+      const { activeClsId } = await tryLoadBundleFromUrlOrStorage();
 
       if (!existingHk1 && !localStorage.getItem(seedFlag)) {
         await db.exams.put(createHk1Tin10Exam(activeClsId || clsBefore[0]?.id));
@@ -104,7 +114,18 @@ export const App: React.FC = () => {
       }
       setLoaded(true);
     })();
-  }, [loadAll]);
+  }, [loadAll, tryLoadBundleFromUrlOrStorage]);
+
+  useEffect(() => {
+    const onHashChange = async () => {
+      const { loadedNewClasses } = await tryLoadBundleFromUrlOrStorage();
+      if (loadedNewClasses) {
+        await loadAll();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [loadAll, tryLoadBundleFromUrlOrStorage]);
 
   const activeExam =
     exams.find((e) => e.id === settings.activeExamId) || exams[0] || null;
@@ -198,6 +219,7 @@ export const App: React.FC = () => {
           onSaveSettings={handleSaveSettings}
           onSaveSubmission={handleSaveSubmission}
           onGoToExams={() => setTab('exams')}
+          onGoToSettings={() => setTab('settings')}
         />
       ) : (
         <main className="mx-auto max-w-xl px-4 pt-4 pt-safe">

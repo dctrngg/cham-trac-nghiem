@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
+import { gradeSubmission } from '../../core/grading';
+import { createHk1Tin10Exam } from '../../core/hk1Preset';
 import { processSheetImage } from '../reader';
 import {
   CANONICAL_H,
@@ -225,6 +227,39 @@ describe('OMR v31.0 Engine', () => {
         { a: 'Đ', b: 'Đ', c: 'S', d: 'S' },
         { a: 'Đ', b: 'S', c: 'Đ', d: 'S' },
       ]);
+    },
+  );
+
+  const sample1263Path = process.env.OMR_SAMPLE_1263_PATH || '';
+
+  it.skipIf(!sample1263Path || !fs.existsSync(sample1263Path))(
+    'reads real photo IMG_1263 (STT 33, code 0284, score 7.5)',
+    () => {
+      const png = PNG.sync.read(fs.readFileSync(sample1263Path));
+      const res = processSheetImage(new Uint8ClampedArray(png.data), png.width, png.height, {
+        part1Count: 24,
+        part2Count: 4,
+        fillThreshold: 0.21,
+        ambiguityMargin: 0.08,
+        offsetX: 0,
+        offsetY: 0,
+        sttMode: 'left2',
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.sbd).toBe('33');
+      expect(res.examCode).toBe('0284');
+
+      const exam = createHk1Tin10Exam();
+      const graded = gradeSubmission(
+        exam,
+        res.examCode,
+        res.part1Answers,
+        res.part2Answers,
+        res.ambiguousItems,
+        { sbd: res.sbd },
+      );
+      expect(graded.totalScore).toBe(7.5);
     },
   );
 });

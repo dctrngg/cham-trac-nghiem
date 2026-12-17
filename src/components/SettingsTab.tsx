@@ -186,12 +186,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   };
 
+  const totalStudents = classes.reduce((sum, c) => sum + c.students.length, 0);
+
   return (
     <div className="space-y-5 pb-24">
       <div>
         <h1 className="text-xl font-bold text-slate-900">Lớp học & Cài đặt</h1>
         <p className="text-xs text-slate-500">
           Quản lý danh sách học sinh, tinh chỉnh nhận diện và sao lưu offline
+        </p>
+        <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+          Phiên bản v1.5 • Đã nạp {classes.length} lớp ({totalStudents} HS)
         </p>
       </div>
 

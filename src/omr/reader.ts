@@ -360,37 +360,59 @@ export function processSheetImage(
   const questionDebug: QuestionBubbleDebug[] = [];
   const ambiguousItems: string[] = [];
 
-  // 1. Read STT / SBD (2 leftmost columns in left2 mode, or 8 columns in full8 mode)
-  const sbdColsToRead = (config.sttMode ?? 'left2') === 'left2' ? 2 : SBD_COLS;
+  // 1. Read STT / SBD (2 leftmost columns in left2 mode with right-column fallback, or 8 columns in full8 mode)
+  const sttMode = config.sttMode ?? 'left2';
   const sbdAnchors = resolveColumnAnchors(gray, CANONICAL_W, CANONICAL_H, SBD_ANCHOR, anchorDebug);
-  const sbdDigits: (number | null)[] = [];
-  for (let col = 0; col < sbdColsToRead; col++) {
-    const samples: BubbleSample[] = [];
-    for (let d = 0; d < 10; d++) {
-      const relY = DIGIT_ROW_REL_Y_START + d * DIGIT_ROW_REL_Y_STEP;
-      const pt = interpolateAlongColumn(
-        sbdAnchors.top,
-        sbdAnchors.bot,
-        relY,
-        SBD_COL_OFFSETS_X[col],
-        config.offsetX,
-        config.offsetY,
-      );
-      const rowWhite = estimateLocalPaperWhite(ink, CANONICAL_W, CANONICAL_H, pt.x - 14, pt.y - 12, pt.x + 14, pt.y + 12);
-      samples.push({
-        label: String(d),
-        x: pt.x,
-        y: pt.y,
-        r: BUBBLE_RADIUS,
-        fillScore: measureBubbleFill(ink, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
-      });
+
+  const readSbdColumns = (colIndices: number[]) => {
+    const digits: (number | null)[] = [];
+    const debugEntries: QuestionBubbleDebug[] = [];
+    const ambigIds: string[] = [];
+    for (const col of colIndices) {
+      const samples: BubbleSample[] = [];
+      for (let d = 0; d < 10; d++) {
+        const relY = DIGIT_ROW_REL_Y_START + d * DIGIT_ROW_REL_Y_STEP;
+        const pt = interpolateAlongColumn(
+          sbdAnchors.top,
+          sbdAnchors.bot,
+          relY,
+          SBD_COL_OFFSETS_X[col],
+          config.offsetX,
+          config.offsetY,
+        );
+        const rowWhite = estimateLocalPaperWhite(ink, CANONICAL_W, CANONICAL_H, pt.x - 14, pt.y - 12, pt.x + 14, pt.y + 12);
+        samples.push({
+          label: String(d),
+          x: pt.x,
+          y: pt.y,
+          r: BUBBLE_RADIUS,
+          fillScore: measureBubbleFill(ink, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
+        });
+      }
+      const res = classifyBubbleGroup(samples, config.fillThreshold, config.ambiguityMargin);
+      const id = `SBD.${col + 1}`;
+      debugEntries.push({ id, bubbles: samples, selected: res.selected, status: res.status });
+      digits.push(res.selected !== null ? Number(res.selected) : null);
+      if (res.status === 'ambiguous') ambigIds.push(id);
     }
-    const res = classifyBubbleGroup(samples, config.fillThreshold, config.ambiguityMargin);
-    const id = `SBD.${col + 1}`;
-    questionDebug.push({ id, bubbles: samples, selected: res.selected, status: res.status });
-    sbdDigits.push(res.selected !== null ? Number(res.selected) : null);
-    if (res.status === 'ambiguous') ambiguousItems.push(id);
+    return { digits, debugEntries, ambigIds };
+  };
+
+  let sbdRead =
+    sttMode === 'left2'
+      ? readSbdColumns([0, 1])
+      : readSbdColumns(Array.from({ length: SBD_COLS }, (_, i) => i));
+
+  if (sttMode === 'left2' && sbdRead.digits.every((d) => d === null)) {
+    const fallbackRead = readSbdColumns([2, 3, 4, 5, 6, 7]);
+    if (fallbackRead.digits.some((d) => d !== null)) {
+      sbdRead = fallbackRead;
+    }
   }
+
+  questionDebug.push(...sbdRead.debugEntries);
+  ambiguousItems.push(...sbdRead.ambigIds);
+  const sbdDigits = sbdRead.digits;
   const sbd = sbdDigits.map((d) => (d === null ? '' : String(d))).join('');
 
   // 2. Read Mã đề (4 columns x 10 digits)

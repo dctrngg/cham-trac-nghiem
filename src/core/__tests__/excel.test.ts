@@ -87,7 +87,7 @@ describe('parseRosterFile & buildGradebookWorkbook', () => {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([
       ['SBD', 'Họ và tên', 'Lớp'],
-      ['100001', 'Nguyễn Trần Mai Quỳnh', '10A15'],
+      ['100001', 'Lê Thị Mai', '10A15'],
       ['100002', 'Trần Văn An', '10A15'],
     ]);
     XLSX.utils.book_append_sheet(wb, ws, 'DS');
@@ -95,7 +95,7 @@ describe('parseRosterFile & buildGradebookWorkbook', () => {
 
     const roster = parseRosterFile(buf);
     expect(roster).toEqual([
-      { sbd: '100001', name: 'Nguyễn Trần Mai Quỳnh', className: '10A15' },
+      { sbd: '100001', name: 'Lê Thị Mai', className: '10A15' },
       { sbd: '100002', name: 'Trần Văn An', className: '10A15' },
     ]);
 
@@ -120,7 +120,7 @@ describe('parseRosterFile & buildGradebookWorkbook', () => {
         examId: 'e1',
         createdAt: 1,
         sbd: '100001',
-        studentName: 'Nguyễn Trần Mai Quỳnh',
+        studentName: 'Lê Thị Mai',
         className: '10A15',
         examCode: '0284',
         detectedExamCode: '0184',

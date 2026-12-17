@@ -34,6 +34,7 @@ interface ScannerTabProps {
   onSaveSettings: (patch: Partial<OmrSettings>) => Promise<void>;
   onSaveSubmission: (sub: Submission) => Promise<void>;
   onGoToExams: () => void;
+  onGoToSettings: () => void;
 }
 
 function playBeep() {
@@ -73,6 +74,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   onSaveSettings,
   onSaveSubmission,
   onGoToExams,
+  onGoToSettings,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -219,6 +221,11 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         omrResult.part2Answers,
         gradeRes,
         matchedKey,
+        {
+          sbd: omrResult.sbd,
+          studentName: matchedStudentName,
+          className: matchedClassName,
+        },
       );
 
       const submission: Submission = {
@@ -481,6 +488,13 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     }
   };
 
+  const handleModalClassChange = useCallback(
+    (id: string) => {
+      void onSelectClass(id);
+    },
+    [onSelectClass],
+  );
+
   if (!activeExam) {
     return (
       <div className="flex min-h-[75vh] flex-col items-center justify-center p-6 text-center pb-24">
@@ -572,8 +586,20 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         </div>
       )}
 
+      {classes.length === 0 && (
+        <div className="z-10 flex items-center justify-between bg-amber-400/95 px-3 py-1.5 text-xs font-bold text-slate-950">
+          <span>Chưa nạp 6 lớp (0 lớp) — chưa tự điền Họ tên</span>
+          <button onClick={onGoToSettings} className="underline">
+            Nạp ngay
+          </button>
+        </div>
+      )}
+
       {/* Camera Viewfinder */}
       <div className="relative flex-1 overflow-hidden">
+        <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-slate-950/70 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-xs">
+          v1.5 • {classes.length} lớp
+        </div>
         <video
           ref={videoRef}
           playsInline
@@ -715,7 +741,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           }}
           exam={activeExam}
           classRoom={classRoom}
+          classes={classes}
           sttMode={settings.sttMode ?? 'left2'}
+          onChangeActiveClass={handleModalClassChange}
+          onGoToSettings={onGoToSettings}
           onSave={async (sub) => {
             await onSaveSubmission(sub);
             setBatchDone((d) => d + 1);

@@ -40,6 +40,7 @@ export async function renderAnnotatedSheet(
   part2Answers: Part2QuestionAnswer[],
   gradeResult: GradeResult,
   matchedKey: AnswerKey | null,
+  meta?: { sbd?: string; studentName?: string; className?: string },
 ): Promise<RenderedSheetArtifacts> {
   if (!omrResult.warpedRgba) {
     return { nameCropDataUrl: '', codeCropDataUrl: '' };
@@ -178,20 +179,37 @@ export async function renderAnnotatedSheet(
     }
   }
 
-  // Draw crisp score stamp in top-left blank margin box
+  // Draw crisp score stamp in top-left blank margin box (x: 36..242, left of NAME_AND_ROOM_CROP.x = 245)
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  ctx.fillRect(36, 132, 182, 54);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+  ctx.fillRect(36, 124, 206, 74);
   ctx.fillStyle = gradeResult.hasKey ? '#34d399' : '#fbbf24';
-  ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+  ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
   ctx.fillText(
     gradeResult.hasKey ? `${gradeResult.totalScore} đ` : 'Thiếu ĐA',
-    48,
-    166,
+    46,
+    151,
   );
   ctx.fillStyle = '#e2e8f0';
-  ctx.font = '13px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`Mã: ${examCode || '---'}`, 48, 181);
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Mã: ${examCode || '---'} • STT: ${meta?.sbd || '--'}`, 46, 170);
+
+  const rawName = meta?.studentName?.trim();
+  const rawClass = meta?.className?.trim();
+  if (rawName) {
+    const truncated = rawName.length > 24 ? `${rawName.slice(0, 23)}…` : rawName;
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(truncated, 46, 188);
+  } else if (rawClass) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '11px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Lớp ${rawClass} (chưa khớp tên)`, 46, 188);
+  } else {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Chưa chọn lớp', 46, 188);
+  }
   ctx.restore();
 
   const annotatedImageBlob = await new Promise<Blob | undefined>((resolve) => {

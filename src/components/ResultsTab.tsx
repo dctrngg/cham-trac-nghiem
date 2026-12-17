@@ -663,7 +663,9 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
             classes.find((c) => c.id === editingTarget.submission.classId) ||
             activeClassObj
           }
+          classes={classes}
           sttMode={sttMode}
+          onGoToSettings={onGoToSettings}
           onSave={async (updated) => {
             await onUpdateSubmission(updated);
             setEditingTarget(null);
