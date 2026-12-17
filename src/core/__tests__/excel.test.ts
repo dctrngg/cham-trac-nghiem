@@ -48,6 +48,38 @@ describe('parseAnswerKeyText & parseAnswerKeyFile', () => {
     expect(keys[0].part2[0]).toEqual({ a: 'Đ', b: 'Đ', c: 'S', d: 'S' });
     expect(keys[1].part2[0]).toEqual({ a: 'Đ', b: 'S', c: 'Đ', d: 'Đ' });
   });
+
+  it('skips title rows above and maps sequential Part II rows 25..28 automatically', () => {
+    const wb = XLSX.utils.book_new();
+    const rows: unknown[][] = [
+      ['Sở GDĐT Mẫu', '', '', '', '', 'KIỂM TRA HỌC KỲ 1'],
+      ['Trường THPT Mẫu', '', '', '', '', 'MÔN: Tin học 10'],
+      ['Câu', 284, 312, 457, 561, '', 'Phần 1: 24 câu.'],
+    ];
+    for (let i = 1; i <= 24; i++) {
+      rows.push([i, i === 1 ? 'A' : 'C', 'D', 'C', 'B']);
+    }
+    rows.push([25, 'ĐSĐS', 'SSĐĐ', 'ĐĐSS', 'ĐSĐS']);
+    rows.push([26, 'SĐĐĐ', 'SSĐĐ', 'SĐĐS', 'SĐĐĐ']);
+    rows.push([27, 'ĐĐSS', 'ĐSSĐ', 'ĐSĐĐ', 'ĐĐSS']);
+    rows.push([28, 'ĐSĐS', 'ĐĐSĐ', 'ĐĐSS', 'ĐĐSS']);
+
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    XLSX.utils.book_append_sheet(wb, ws, 'Đáp án');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+    const keys = parseAnswerKeyFile(buf, 24, 4);
+    expect(keys).toHaveLength(4);
+    const k284 = keys.find((k) => k.code === '284')!;
+    expect(k284.part1[0]).toBe('A');
+    expect(k284.part1[23]).toBe('C');
+    expect(k284.part2[0]).toEqual({ a: 'Đ', b: 'S', c: 'Đ', d: 'S' });
+    expect(k284.part2[3]).toEqual({ a: 'Đ', b: 'S', c: 'Đ', d: 'S' });
+
+    const k312 = keys.find((k) => k.code === '312')!;
+    expect(k312.part2[0]).toEqual({ a: 'S', b: 'S', c: 'Đ', d: 'Đ' });
+    expect(k312.part2[3]).toEqual({ a: 'Đ', b: 'Đ', c: 'S', d: 'Đ' });
+  });
 });
 
 describe('parseRosterFile & buildGradebookWorkbook', () => {

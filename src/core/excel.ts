@@ -128,8 +128,30 @@ export function parseAnswerKeyMatrix(
   const nonEmpty = rows.filter((r) => r.some((cell) => String(cell ?? '').trim() !== ''));
   if (nonEmpty.length < 2) return [];
 
-  const headerRow = nonEmpty[0];
-  // Check if Row 0 columns look like question headers (Orientation B)
+  // Scan top 15 rows to locate the actual table header row (skipping school/exam title banners)
+  let headerRowIdx = 0;
+  let bestHeaderScore = -1;
+  const scanLimit = Math.min(nonEmpty.length, 15);
+  for (let r = 0; r < scanLimit; r++) {
+    const row = nonEmpty[r];
+    const c0 = String(row[0] ?? '').trim();
+    const isExplicitHeaderC0 = /^(câu|cau|stt|mã\s*đề|ma\s*de)$/i.test(c0);
+    let colHits = 0;
+    for (let c = 1; c < row.length; c++) {
+      if (isLikelyExamCode(row[c]) || parseQuestionHeader(row[c])) colHits++;
+    }
+    const score = (isExplicitHeaderC0 ? 100 : 0) + colHits;
+    if (colHits > 0 && score > bestHeaderScore) {
+      bestHeaderScore = score;
+      headerRowIdx = r;
+    }
+  }
+
+  const tableRows = nonEmpty.slice(headerRowIdx);
+  if (tableRows.length < 2) return [];
+
+  const headerRow = tableRows[0];
+  // Check if headerRow columns look like question headers (Orientation B)
   let row0QuestionHits = 0;
   for (let c = 1; c < headerRow.length; c++) {
     if (parseQuestionHeader(headerRow[c])) row0QuestionHits++;
@@ -137,8 +159,8 @@ export function parseAnswerKeyMatrix(
 
   // Check if Col 0 rows look like question headers (Orientation A)
   let col0QuestionHits = 0;
-  for (let r = 1; r < nonEmpty.length; r++) {
-    if (parseQuestionHeader(nonEmpty[r][0])) col0QuestionHits++;
+  for (let r = 1; r < tableRows.length; r++) {
+    if (parseQuestionHeader(tableRows[r][0])) col0QuestionHits++;
   }
 
   const keysMap = new Map<string, AnswerKey>();
@@ -181,8 +203,8 @@ export function parseAnswerKeyMatrix(
     }
 
     let currentPart: 1 | 2 = 1;
-    for (let r = 1; r < nonEmpty.length; r++) {
-      const row = nonEmpty[r];
+    for (let r = 1; r < tableRows.length; r++) {
+      const row = tableRows[r];
       const firstCellStr = String(row[0] ?? '').trim().toUpperCase();
       if (/PHẦN\s*II|PHAN\s*II|\bII\b/.test(firstCellStr) && !parseQuestionHeader(row[0])) {
         currentPart = 2;
@@ -204,6 +226,15 @@ export function parseAnswerKeyMatrix(
         }
       } else if (ref && currentPart === 2 && ref.part === 1 && ref.index < 8) {
         ref = { part: 2, index: ref.index };
+      } else if (
+        ref &&
+        ref.part === 1 &&
+        ref.index >= part1Count &&
+        ref.index - part1Count < part2Count &&
+        codeCols.some(({ col }) => parseCompactPart2(row[col]) !== null)
+      ) {
+        // Sequential numbering into Part II (e.g., rows 25..28 with ĐSĐS when part1Count=24)
+        ref = { part: 2, index: ref.index - part1Count };
       }
 
       if (!ref) continue;
@@ -220,8 +251,8 @@ export function parseAnswerKeyMatrix(
       if (ref) colRefs.push({ col: c, ref });
     }
 
-    for (let r = 1; r < nonEmpty.length; r++) {
-      const row = nonEmpty[r];
+    for (let r = 1; r < tableRows.length; r++) {
+      const row = tableRows[r];
       if (!isLikelyExamCode(row[0])) continue;
       const code = cleanExamCode(row[0]);
       const key = ensureKey(code);

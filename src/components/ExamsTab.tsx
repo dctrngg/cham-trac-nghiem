@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { createHk1Tin10Exam } from '../core/hk1Preset';
 import type {
   ClassRoom,
   Exam,
@@ -63,38 +64,7 @@ export const ExamsTab: React.FC<ExamsTabProps> = ({
   };
 
   const createSampleExam = async () => {
-    const now = Date.now();
-    const sampleExam: Exam = {
-      id: `exam_${now}`,
-      name: 'Cuối HK1 - Tin học 10 (Mẫu)',
-      subject: 'Tin học 10',
-      createdAt: now,
-      updatedAt: now,
-      part1Count: 24,
-      part1PointsPerQuestion: 0.25,
-      part2Count: 4,
-      part2ScoringMode: 'moet',
-      part2Weights: [0, 0.1, 0.25, 0.5, 1.0],
-      part2PointsPerSubItem: 0.25,
-      decimalPlaces: 2,
-      classId: classes[0]?.id,
-      answerKeys: {
-        '0284': {
-          code: '0284',
-          part1: [
-            'A', 'A', 'C', 'A', 'A', 'A', 'A', 'A', 'A', 'C',
-            'A', 'A', 'B', 'C', 'C', 'A', 'A', 'A', 'B', 'D',
-            'A', 'C', 'C', 'B',
-          ],
-          part2: [
-            { a: 'Đ', b: 'S', c: 'Đ', d: 'Đ' },
-            { a: 'Đ', b: 'Đ', c: 'Đ', d: 'Đ' },
-            { a: 'Đ', b: 'Đ', c: 'S', d: 'S' },
-            { a: 'Đ', b: 'S', c: 'Đ', d: 'S' },
-          ],
-        },
-      },
-    };
+    const sampleExam = createHk1Tin10Exam(classes[0]?.id);
     await onSaveExam(sampleExam);
     await onSelectActiveExam(sampleExam.id);
   };
@@ -148,7 +118,7 @@ export const ExamsTab: React.FC<ExamsTabProps> = ({
               onClick={createSampleExam}
               className="flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white"
             >
-              <Sparkles className="h-4 w-4 text-amber-300" /> Tạo bài mẫu Tin học 10
+              <Sparkles className="h-4 w-4 text-amber-300" /> Nạp kỳ thi HK1 - Tin học 10 (4 mã đề)
             </button>
             <button
               onClick={openCreateModal}

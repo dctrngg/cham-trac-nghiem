@@ -4,6 +4,7 @@ import { ExamsTab } from './components/ExamsTab';
 import { ResultsTab } from './components/ResultsTab';
 import { ScannerTab } from './components/ScannerTab';
 import { SettingsTab } from './components/SettingsTab';
+import { createHk1Tin10Exam, HK1_TIN10_EXAM_ID } from './core/hk1Preset';
 import {
   db,
   getOmrSettings,
@@ -44,14 +45,29 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     requestPersistentStorage();
-    loadAll().then(({ exList, st }) => {
+    (async () => {
+      const seedFlag = 'seeded_hk1_tin10_2026';
+      const [existingHk1, stBefore, clsBefore] = await Promise.all([
+        db.exams.get(HK1_TIN10_EXAM_ID),
+        getOmrSettings(),
+        db.classes.orderBy('createdAt').reverse().toArray(),
+      ]);
+      if (!existingHk1 && !localStorage.getItem(seedFlag)) {
+        await db.exams.put(createHk1Tin10Exam(clsBefore[0]?.id));
+        localStorage.setItem(seedFlag, '1');
+        if (!stBefore.activeExamId) {
+          await saveOmrSettings({ activeExamId: HK1_TIN10_EXAM_ID });
+        }
+      }
+
+      const { exList, st } = await loadAll();
       if (exList.length > 0 && (st.activeExamId || exList[0])) {
         setTab('scan');
       } else {
         setTab('exams');
       }
       setLoaded(true);
-    });
+    })();
   }, [loadAll]);
 
   const activeExam =
