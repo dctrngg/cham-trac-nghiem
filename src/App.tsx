@@ -1,0 +1,202 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { BarChart2, BookOpen, Camera, Settings } from 'lucide-react';
+import { ExamsTab } from './components/ExamsTab';
+import { ResultsTab } from './components/ResultsTab';
+import { ScannerTab } from './components/ScannerTab';
+import { SettingsTab } from './components/SettingsTab';
+import {
+  db,
+  getOmrSettings,
+  requestPersistentStorage,
+  saveOmrSettings,
+} from './db/database';
+import {
+  DEFAULT_OMR_SETTINGS,
+  type ClassRoom,
+  type Exam,
+  type OmrSettings,
+  type Submission,
+} from './types/models';
+
+type TabId = 'scan' | 'exams' | 'results' | 'settings';
+
+export const App: React.FC = () => {
+  const [tab, setTab] = useState<TabId>('exams');
+  const [loaded, setLoaded] = useState(false);
+  const [exams, setExams] = useState<Exam[]>([]);
+  const [classes, setClasses] = useState<ClassRoom[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [settings, setSettings] = useState<OmrSettings>(DEFAULT_OMR_SETTINGS);
+
+  const loadAll = useCallback(async () => {
+    const [exList, clsList, subList, st] = await Promise.all([
+      db.exams.orderBy('updatedAt').reverse().toArray(),
+      db.classes.orderBy('createdAt').reverse().toArray(),
+      db.submissions.orderBy('createdAt').reverse().toArray(),
+      getOmrSettings(),
+    ]);
+    setExams(exList);
+    setClasses(clsList);
+    setSubmissions(subList);
+    setSettings(st);
+    return { exList, st };
+  }, []);
+
+  useEffect(() => {
+    requestPersistentStorage();
+    loadAll().then(({ exList, st }) => {
+      if (exList.length > 0 && (st.activeExamId || exList[0])) {
+        setTab('scan');
+      } else {
+        setTab('exams');
+      }
+      setLoaded(true);
+    });
+  }, [loadAll]);
+
+  const activeExam =
+    exams.find((e) => e.id === settings.activeExamId) || exams[0] || null;
+  const activeClass = activeExam
+    ? classes.find((c) => c.id === activeExam.classId)
+    : undefined;
+
+  const handleSelectActiveExam = async (id: string) => {
+    const next = await saveOmrSettings({ activeExamId: id });
+    setSettings(next);
+  };
+
+  const handleSaveSettings = async (patch: Partial<OmrSettings>) => {
+    const next = await saveOmrSettings(patch);
+    setSettings(next);
+  };
+
+  const handleSaveExam = async (exam: Exam) => {
+    await db.exams.put(exam);
+    await loadAll();
+  };
+
+  const handleDeleteExam = async (id: string) => {
+    await db.transaction('rw', db.exams, db.submissions, async () => {
+      await db.exams.delete(id);
+      await db.submissions.where('examId').equals(id).delete();
+    });
+    const { exList } = await loadAll();
+    if (settings.activeExamId === id) {
+      await handleSelectActiveExam(exList[0]?.id || '');
+    }
+  };
+
+  const handleSaveSubmission = async (sub: Submission) => {
+    await db.submissions.put(sub);
+    const subList = await db.submissions.orderBy('createdAt').reverse().toArray();
+    setSubmissions(subList);
+  };
+
+  const handleDeleteSubmission = async (id: string) => {
+    await db.submissions.delete(id);
+    setSubmissions((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const handleSaveClass = async (cls: ClassRoom) => {
+    await db.classes.put(cls);
+    const clsList = await db.classes.orderBy('createdAt').reverse().toArray();
+    setClasses(clsList);
+  };
+
+  const handleDeleteClass = async (id: string) => {
+    await db.classes.delete(id);
+    setClasses((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  if (!loaded) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-slate-50 text-sm font-semibold text-slate-500">
+        Đang tải dữ liệu...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-dvh bg-slate-50 text-slate-900">
+      {tab === 'scan' ? (
+        <ScannerTab
+          exams={exams}
+          activeExam={activeExam}
+          classRoom={activeClass}
+          settings={settings}
+          onSelectExam={handleSelectActiveExam}
+          onSaveSettings={handleSaveSettings}
+          onSaveSubmission={handleSaveSubmission}
+          onGoToExams={() => setTab('exams')}
+        />
+      ) : (
+        <main className="mx-auto max-w-xl px-4 pt-4 pt-safe">
+          {tab === 'exams' && (
+            <ExamsTab
+              exams={exams}
+              classes={classes}
+              activeExamId={activeExam?.id}
+              onSelectActiveExam={handleSelectActiveExam}
+              onSaveExam={handleSaveExam}
+              onDeleteExam={handleDeleteExam}
+            />
+          )}
+          {tab === 'results' && (
+            <ResultsTab
+              exams={exams}
+              activeExamId={activeExam?.id}
+              submissions={submissions}
+              classes={classes}
+              onSelectExam={handleSelectActiveExam}
+              onUpdateSubmission={handleSaveSubmission}
+              onDeleteSubmission={handleDeleteSubmission}
+            />
+          )}
+          {tab === 'settings' && (
+            <SettingsTab
+              classes={classes}
+              settings={settings}
+              totalSubmissions={submissions.length}
+              onSaveClass={handleSaveClass}
+              onDeleteClass={handleDeleteClass}
+              onSaveSettings={handleSaveSettings}
+              onReloadAll={async () => {
+                await loadAll();
+              }}
+            />
+          )}
+        </main>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur pb-safe">
+        <div className="mx-auto grid max-w-xl grid-cols-4">
+          {(
+            [
+              { id: 'scan', label: 'Chấm bài', icon: Camera },
+              { id: 'exams', label: 'Kỳ thi', icon: BookOpen },
+              { id: 'results', label: 'Bảng điểm', icon: BarChart2 },
+              { id: 'settings', label: 'Lớp & CĐ', icon: Settings },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold transition ${
+                  active ? 'text-emerald-600' : 'text-slate-500'
+                }`}
+              >
+                <Icon className={`h-5 w-5 ${active ? 'stroke-[2.4]' : ''}`} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+};
+
+export default App;
