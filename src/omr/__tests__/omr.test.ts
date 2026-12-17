@@ -3,6 +3,7 @@ import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
 import { gradeSubmission } from '../../core/grading';
 import { createHk1Tin10Exam } from '../../core/hk1Preset';
+import { detectSheetQuad } from '../fiducials';
 import { processSheetImage } from '../reader';
 import {
   CANONICAL_H,
@@ -150,6 +151,58 @@ function createSyntheticV31Sheet(options?: {
   return { width: w, height: h, data };
 }
 
+function padCanvasWithDesk(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  padFrac: number,
+  bgVal: number,
+) {
+  const nw = Math.round(w * (1 + padFrac * 2));
+  const nh = Math.round(h * (1 + padFrac * 2));
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  out.fill(bgVal);
+  for (let i = 3; i < out.length; i += 4) out[i] = 255;
+  const ox = Math.round(w * padFrac);
+  const oy = Math.round(h * padFrac);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const si = (y * w + x) * 4;
+      const di = ((y + oy) * nw + (x + ox)) * 4;
+      out[di] = rgba[si];
+      out[di + 1] = rgba[si + 1];
+      out[di + 2] = rgba[si + 2];
+      out[di + 3] = 255;
+    }
+  }
+  return { width: nw, height: nh, data: out };
+}
+
+function downscaleRgba(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  maxDim: number,
+) {
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  const dw = Math.round(w * scale);
+  const dh = Math.round(h * scale);
+  const out = new Uint8ClampedArray(dw * dh * 4);
+  for (let y = 0; y < dh; y++) {
+    const sy = Math.min(h - 1, Math.round(y / scale));
+    for (let x = 0; x < dw; x++) {
+      const sx = Math.min(w - 1, Math.round(x / scale));
+      const si = (sy * w + sx) * 4;
+      const di = (y * dw + x) * 4;
+      out[di] = rgba[si];
+      out[di + 1] = rgba[si + 1];
+      out[di + 2] = rgba[si + 2];
+      out[di + 3] = 255;
+    }
+  }
+  return { width: dw, height: dh, data: out };
+}
+
 describe('OMR v31.0 Engine', () => {
   it('reads synthetic v31.0 sheet accurately', () => {
     const img = createSyntheticV31Sheet();
@@ -260,6 +313,67 @@ describe('OMR v31.0 Engine', () => {
         { sbd: res.sbd },
       );
       expect(graded.totalScore).toBe(7.5);
+
+      // Simulate comfortable holding distance (30% wood-toned desk around sheet) at live preview 640px & full-res
+      const padded = padCanvasWithDesk(new Uint8ClampedArray(png.data), png.width, png.height, 0.3, 120);
+      const livePreview = downscaleRgba(padded.data, padded.width, padded.height, 640);
+      const liveLock = detectSheetQuad(livePreview.data, livePreview.width, livePreview.height);
+      expect(liveLock.quad).not.toBeNull();
+
+      const fullResPadded = processSheetImage(padded.data, padded.width, padded.height, {
+        part1Count: 24,
+        part2Count: 4,
+        fillThreshold: 0.21,
+        ambiguityMargin: 0.08,
+        offsetX: 0,
+        offsetY: 0,
+        sttMode: 'left2',
+      });
+      expect(fullResPadded.success).toBe(true);
+      expect(fullResPadded.sbd).toBe('33');
+      expect(fullResPadded.examCode).toBe('0284');
+      const paddedGraded = gradeSubmission(
+        exam,
+        fullResPadded.examCode,
+        fullResPadded.part1Answers,
+        fullResPadded.part2Answers,
+        fullResPadded.ambiguousItems,
+        { sbd: fullResPadded.sbd },
+      );
+      expect(paddedGraded.totalScore).toBe(7.5);
     },
   );
+
+  it('locks and grades accurately with 35% dark desk margin and dark desk distractor', () => {
+    const img = createSyntheticV31Sheet({
+      rgb: [90, 160, 235],
+      sttDigits: [0, 5],
+    });
+    const padded = padCanvasWithDesk(img.data, img.width, img.height, 0.35, 55);
+    // Draw a large dark distractor square on the outer desk top-left corner
+    for (let y = 20; y < 75; y++) {
+      for (let x = 20; x < 75; x++) {
+        const idx = (y * padded.width + x) * 4;
+        padded.data[idx] = 10;
+        padded.data[idx + 1] = 10;
+        padded.data[idx + 2] = 10;
+      }
+    }
+
+    const preview = downscaleRgba(padded.data, padded.width, padded.height, 640);
+    expect(detectSheetQuad(preview.data, preview.width, preview.height).quad).not.toBeNull();
+
+    const res = processSheetImage(padded.data, padded.width, padded.height, {
+      part1Count: 24,
+      part2Count: 4,
+      fillThreshold: 0.21,
+      ambiguityMargin: 0.08,
+      offsetX: 0,
+      offsetY: 0,
+      sttMode: 'left2',
+    });
+    expect(res.success).toBe(true);
+    expect(res.sbd).toBe('05');
+    expect(res.examCode).toBe('0284');
+  });
 });

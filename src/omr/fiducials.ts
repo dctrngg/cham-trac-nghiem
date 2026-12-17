@@ -119,16 +119,21 @@ function isConvexPortraitQuad(tl: Point, tr: Point, br: Point, bl: Point): boole
   const leftH = dist(tl, bl);
   const rightH = dist(tr, br);
 
-  if (topW < 50 || botW < 50 || leftH < 70 || rightH < 70) return false;
+  if (topW < 40 || botW < 40 || leftH < 55 || rightH < 55) return false;
   const wRatio = Math.min(topW, botW) / Math.max(topW, botW);
   const hRatio = Math.min(leftH, rightH) / Math.max(leftH, rightH);
-  if (wRatio < 0.72 || hRatio < 0.72) return false;
+  if (wRatio < 0.65 || hRatio < 0.65) return false;
 
   const avgW = (topW + botW) / 2;
   const avgH = (leftH + rightH) / 2;
   const aspect = avgW / avgH;
   // v31.0 frame is portrait (~0.70 - 0.85 depending on corner angle)
-  return aspect >= 0.52 && aspect <= 0.96;
+  if (aspect < 0.48 || aspect > 1.05) return false;
+
+  const diag1 = dist(tl, br);
+  const diag2 = dist(tr, bl);
+  const diagRatio = Math.min(diag1, diag2) / Math.max(diag1, diag2);
+  return diagRatio >= 0.80;
 }
 
 /**
@@ -178,105 +183,150 @@ function refineCornerCentroid(
   return { x: sumX / count, y: sumY / count };
 }
 
+/**
+ * Refine an approximate quad on a full-resolution RGBA image.
+ */
+export function refineQuadOnRgba(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  approxQuad: Quad,
+): Quad {
+  const fullGray = rgbaToGray(rgba, width, height);
+  const halfWin = Math.max(16, Math.round(Math.min(width, height) * 0.03));
+  return {
+    tl: refineCornerCentroid(fullGray, width, height, approxQuad.tl, halfWin),
+    tr: refineCornerCentroid(fullGray, width, height, approxQuad.tr, halfWin),
+    br: refineCornerCentroid(fullGray, width, height, approxQuad.br, halfWin),
+    bl: refineCornerCentroid(fullGray, width, height, approxQuad.bl, halfWin),
+  };
+}
+
+function pickBestQuad(
+  cornerPool: Blob[],
+): { tl: Blob; tr: Blob; br: Blob; bl: Blob } | null {
+  if (cornerPool.length < 4) return null;
+
+  const byTL = [...cornerPool].sort((a, b) => -b.cx - b.cy - (-a.cx - a.cy));
+  const byTR = [...cornerPool].sort((a, b) => b.cx - b.cy - (a.cx - a.cy));
+  const byBR = [...cornerPool].sort((a, b) => b.cx + b.cy - (a.cx + a.cy));
+  const byBL = [...cornerPool].sort((a, b) => -b.cx + b.cy - (-a.cx + a.cy));
+
+  const fastTL = byTL[0];
+  const fastTR = byTR[0];
+  const fastBR = byBR[0];
+  const fastBL = byBL[0];
+  const fastMinA = Math.min(fastTL.area, fastTR.area, fastBR.area, fastBL.area);
+  const fastMaxA = Math.max(fastTL.area, fastTR.area, fastBR.area, fastBL.area);
+  if (
+    new Set([fastTL, fastTR, fastBR, fastBL]).size === 4 &&
+    fastMinA / fastMaxA >= 0.28 &&
+    isConvexPortraitQuad(
+      { x: fastTL.cx, y: fastTL.cy },
+      { x: fastTR.cx, y: fastTR.cy },
+      { x: fastBR.cx, y: fastBR.cy },
+      { x: fastBL.cx, y: fastBL.cy },
+    )
+  ) {
+    return { tl: fastTL, tr: fastTR, br: fastBR, bl: fastBL };
+  }
+
+  // Desk clutter or shadow fallback: evaluate top-3 candidates per diagonal direction (<= 81 tuples)
+  const tlList = byTL.slice(0, 3);
+  const trList = byTR.slice(0, 3);
+  const brList = byBR.slice(0, 3);
+  const blList = byBL.slice(0, 3);
+
+  let best: { tl: Blob; tr: Blob; br: Blob; bl: Blob } | null = null;
+  let bestScore = -1;
+
+  for (const tl of tlList) {
+    for (const tr of trList) {
+      if (tr === tl) continue;
+      for (const br of brList) {
+        if (br === tl || br === tr) continue;
+        for (const bl of blList) {
+          if (bl === tl || bl === tr || bl === br) continue;
+          const pTL = { x: tl.cx, y: tl.cy };
+          const pTR = { x: tr.cx, y: tr.cy };
+          const pBR = { x: br.cx, y: br.cy };
+          const pBL = { x: bl.cx, y: bl.cy };
+          if (!isConvexPortraitQuad(pTL, pTR, pBR, pBL)) continue;
+
+          const minA = Math.min(tl.area, tr.area, br.area, bl.area);
+          const maxA = Math.max(tl.area, tr.area, br.area, bl.area);
+          if (minA / maxA < 0.28) continue;
+
+          const polyArea = 0.5 * Math.abs(cross(pTL, pTR, pBR) + cross(pTL, pBR, pBL));
+          if (polyArea > bestScore) {
+            bestScore = polyArea;
+            best = { tl, tr, br, bl };
+          }
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
 export function detectSheetQuad(
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
 ): { quad: Quad | null; candidateCount: number } {
   const fullGray = rgbaToGray(rgba, width, height);
-  const { gray: small, scale } = downscaleGray(fullGray, width, height, 600);
+  const { gray: small, scale } = downscaleGray(fullGray, width, height, 720);
   const sw = small.width;
   const sh = small.height;
   const totalArea = sw * sh;
 
   const winSize = Math.max(21, Math.round(sw * 0.055) | 1);
-  const bin = adaptiveThresholdDark(small.data, sw, sh, winSize, 0.16);
 
-  // Try erosion radius 1 first (breaks 1-2px frame border lines), fallback to radius 0 if needed
-  for (const erodeRadius of [1, 2, 0]) {
-    const cleanBin = erodeBinary(bin, sw, sh, erodeRadius);
-    const blobs = extractSolidBlobs(cleanBin, sw, sh);
+  for (const thresh of [0.16, 0.10]) {
+    const bin = adaptiveThresholdDark(small.data, sw, sh, winSize, thresh);
 
-    // Filter solid square-ish blobs matching corner fiducials
-    const minArea = totalArea * 0.00018;
-    const maxArea = totalArea * 0.012;
-    const candidates = blobs.filter((b) => {
-      if (b.area < minArea || b.area > maxArea) return false;
-      const ratio = b.w / b.h;
-      if (ratio < 0.48 || ratio > 2.05) return false;
-      if (b.solidity < 0.62) return false;
-      return true;
-    });
+    // Try erosion radius 1 first (breaks 1-2px frame border lines), fallback to radius 2 and 0
+    for (const erodeRadius of [1, 2, 0]) {
+      const cleanBin = erodeBinary(bin, sw, sh, erodeRadius);
+      const blobs = extractSolidBlobs(cleanBin, sw, sh);
 
-    if (candidates.length < 4) continue;
+      // Keep eroded corner blobs detectable even when holding phone comfortably far (~50-70% of frame)
+      const minArea =
+        erodeRadius >= 1
+          ? Math.max(10, totalArea * 0.00004)
+          : Math.max(20, totalArea * 0.00009);
+      const maxArea = totalArea * 0.015;
+      const candidates = blobs.filter((b) => {
+        if (b.area < minArea || b.area > maxArea) return false;
+        const ratio = b.w / b.h;
+        if (ratio < 0.42 || ratio > 2.35) return false;
+        if (b.solidity < 0.55) return false;
+        return true;
+      });
 
-    // Look for largest solid markers vs inner markers: outer 4 corner squares are in the top quartile of size
-    const sortedByArea = [...candidates].sort((a, b) => b.area - a.area);
-    const topPool = sortedByArea.slice(0, Math.min(sortedByArea.length, 28));
-    // Further filter: keep blobs at least 35% of the 2nd largest candidate to exclude tiny text/noise
-    const refArea = topPool[Math.min(1, topPool.length - 1)].area;
-    const cornerPool = topPool.filter((b) => b.area >= refArea * 0.35);
+      if (candidates.length < 4) continue;
 
-    if (cornerPool.length < 4) continue;
+      const sortedByArea = [...candidates].sort((a, b) => b.area - a.area);
+      const topPool = sortedByArea.slice(0, Math.min(sortedByArea.length, 32));
+      const refArea = topPool[Math.min(1, topPool.length - 1)].area;
+      const cornerPool = topPool.filter((b) => b.area >= refArea * 0.28);
 
-    // Pick outermost candidates in the 4 diagonal directions
-    let tl = cornerPool[0];
-    let tr = cornerPool[0];
-    let br = cornerPool[0];
-    let bl = cornerPool[0];
+      const picked = pickBestQuad(cornerPool);
+      if (!picked) continue;
 
-    let maxTL = -Infinity;
-    let maxTR = -Infinity;
-    let maxBR = -Infinity;
-    let maxBL = -Infinity;
+      const { tl, tr, br, bl } = picked;
+      const maxSide = Math.max(tl.w, tl.h, tr.w, tr.h, br.w, br.h, bl.w, bl.h);
+      const halfWin = Math.max(12, Math.round((maxSide / scale) * 0.9));
+      const quad: Quad = {
+        tl: refineCornerCentroid(fullGray, width, height, { x: tl.cx / scale, y: tl.cy / scale }, halfWin),
+        tr: refineCornerCentroid(fullGray, width, height, { x: tr.cx / scale, y: tr.cy / scale }, halfWin),
+        br: refineCornerCentroid(fullGray, width, height, { x: br.cx / scale, y: br.cy / scale }, halfWin),
+        bl: refineCornerCentroid(fullGray, width, height, { x: bl.cx / scale, y: bl.cy / scale }, halfWin),
+      };
 
-    for (const b of cornerPool) {
-      const sTL = -b.cx - b.cy;
-      const sTR = b.cx - b.cy;
-      const sBR = b.cx + b.cy;
-      const sBL = -b.cx + b.cy;
-      if (sTL > maxTL) {
-        maxTL = sTL;
-        tl = b;
-      }
-      if (sTR > maxTR) {
-        maxTR = sTR;
-        tr = b;
-      }
-      if (sBR > maxBR) {
-        maxBR = sBR;
-        br = b;
-      }
-      if (sBL > maxBL) {
-        maxBL = sBL;
-        bl = b;
-      }
+      return { quad, candidateCount: cornerPool.length };
     }
-
-    const ids = new Set([tl, tr, br, bl]);
-    if (ids.size < 4) continue;
-
-    if (
-      !isConvexPortraitQuad(
-        { x: tl.cx, y: tl.cy },
-        { x: tr.cx, y: tr.cy },
-        { x: br.cx, y: br.cy },
-        { x: bl.cx, y: bl.cy },
-      )
-    ) {
-      continue;
-    }
-
-    // Scale back to full resolution and refine centroids
-    const halfWin = Math.max(10, Math.round(Math.max(tl.w, tl.h) / scale * 0.85));
-    const quad: Quad = {
-      tl: refineCornerCentroid(fullGray, width, height, { x: tl.cx / scale, y: tl.cy / scale }, halfWin),
-      tr: refineCornerCentroid(fullGray, width, height, { x: tr.cx / scale, y: tr.cy / scale }, halfWin),
-      br: refineCornerCentroid(fullGray, width, height, { x: br.cx / scale, y: br.cy / scale }, halfWin),
-      bl: refineCornerCentroid(fullGray, width, height, { x: bl.cx / scale, y: bl.cy / scale }, halfWin),
-    };
-
-    return { quad, candidateCount: cornerPool.length };
   }
 
   return { quad: null, candidateCount: 0 };

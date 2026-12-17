@@ -10,7 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { gradeSubmission, normalizeStt, resolveAnswerKey } from '../core/grading';
-import { detectSheetQuad } from '../omr/fiducials';
+import { detectSheetQuad, refineQuadOnRgba } from '../omr/fiducials';
 import { loadFileToRgba } from '../omr/imageLoader';
 import { processSheetImage } from '../omr/reader';
 import { renderAnnotatedSheet } from '../omr/renderer';
@@ -82,6 +82,8 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const stableCountRef = useRef(0);
   const lastQuadRef = useRef<Quad | null>(null);
+  const lastLockMetaRef = useRef<{ quad: Quad; dw: number; dh: number; ts: number } | null>(null);
+  const missCountRef = useRef(0);
   const busyRef = useRef(false);
 
   const [cameraState, setCameraState] = useState<
@@ -262,6 +264,23 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     [activeExam, classRoom, settings],
   );
 
+  const grabVideoFrame = useCallback((video: HTMLVideoElement) => {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return null;
+
+    const capCanvas = document.createElement('canvas');
+    capCanvas.width = vw;
+    capCanvas.height = vh;
+    const ctx = capCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, vw, vh);
+    const imgData = ctx.getImageData(0, 0, vw, vh);
+    capCanvas.width = 0;
+    capCanvas.height = 0;
+    return { data: imgData.data, vw, vh };
+  }, []);
+
   const captureFromVideo = useCallback(async () => {
     const video = videoRef.current;
     if (!video || !activeExam || busyRef.current || video.readyState < 2) return;
@@ -270,21 +289,46 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     setProcessingMsg('Đang phân tích phiếu...');
 
     try {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      if (!vw || !vh) return;
+      let lastFrame: { data: Uint8ClampedArray; vw: number; vh: number } | null = null;
+      let matchedQuad: Quad | null = null;
 
-      const capCanvas = document.createElement('canvas');
-      capCanvas.width = vw;
-      capCanvas.height = vh;
-      const ctx = capCanvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0, vw, vh);
-      const imgData = ctx.getImageData(0, 0, vw, vh);
-      capCanvas.width = 0;
-      capCanvas.height = 0;
+      // Try up to 3 rapid frames (~65ms apart) so transient blur doesn't fail capture
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 65));
+        }
+        const frame = grabVideoFrame(video);
+        if (!frame) continue;
+        lastFrame = frame;
+        const found = detectSheetQuad(frame.data, frame.vw, frame.vh).quad;
+        if (found) {
+          matchedQuad = found;
+          break;
+        }
+      }
 
-      const target = await gradeAndBuildTarget(imgData.data, vw, vh);
+      if (!lastFrame) return;
+
+      // Fallback: if live viewfinder had a fresh corner lock (< 700ms), refine it on full-res frame
+      if (!matchedQuad && lastLockMetaRef.current && Date.now() - lastLockMetaRef.current.ts <= 700) {
+        const meta = lastLockMetaRef.current;
+        const sx = lastFrame.vw / meta.dw;
+        const sy = lastFrame.vh / meta.dh;
+        const scaledQuad: Quad = {
+          tl: { x: meta.quad.tl.x * sx, y: meta.quad.tl.y * sy },
+          tr: { x: meta.quad.tr.x * sx, y: meta.quad.tr.y * sy },
+          br: { x: meta.quad.br.x * sx, y: meta.quad.br.y * sy },
+          bl: { x: meta.quad.bl.x * sx, y: meta.quad.bl.y * sy },
+        };
+        matchedQuad = refineQuadOnRgba(lastFrame.data, lastFrame.vw, lastFrame.vh, scaledQuad);
+      }
+
+      const target = await gradeAndBuildTarget(
+        lastFrame.data,
+        lastFrame.vw,
+        lastFrame.vh,
+        matchedQuad,
+      );
       if (target) {
         if (settings.soundEnabled) playBeep();
         setBatchTotal(1);
@@ -294,15 +338,18 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
     } finally {
       setProcessingMsg('');
       stableCountRef.current = 0;
+      missCountRef.current = 0;
       lastQuadRef.current = null;
+      lastLockMetaRef.current = null;
       busyRef.current = false;
     }
-  }, [activeExam, gradeAndBuildTarget, settings.soundEnabled]);
+  }, [activeExam, grabVideoFrame, gradeAndBuildTarget, settings.soundEnabled]);
 
-  // Live corner detection loop (~8 fps)
+  // Live corner detection loop (~11 fps)
   useEffect(() => {
     if (cameraState !== 'active' || isReviewOpen || !activeExam) {
       setCornerLocked(false);
+      missCountRef.current = 0;
       return;
     }
 
@@ -327,7 +374,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             detectCanvasRef.current = document.createElement('canvas');
           }
           const dc = detectCanvasRef.current;
-          const scale = Math.min(1, 520 / Math.max(vw, vh));
+          const scale = Math.min(1, 640 / Math.max(vw, vh));
           const dw = Math.round(vw * scale);
           const dh = Math.round(vh * scale);
           if (dc.width !== dw || dc.height !== dh) {
@@ -343,9 +390,10 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
             const img = dctx.getImageData(0, 0, dw, dh);
             const { quad } = detectSheetQuad(img.data, dw, dh);
 
-            octx.clearRect(0, 0, overlay.width, overlay.height);
-
             if (quad) {
+              missCountRef.current = 0;
+              lastLockMetaRef.current = { quad, dw, dh, ts: Date.now() };
+              octx.clearRect(0, 0, overlay.width, overlay.height);
               setCornerLocked(true);
               // Map video coordinates (object-cover) onto overlay
               const viewRatio = overlay.width / overlay.height;
@@ -388,6 +436,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
               // Check stability across consecutive frames for auto-capture
               const prev = lastQuadRef.current;
+              const moveTol = Math.max(18, dw * 0.04);
               if (prev) {
                 const maxDelta = Math.max(
                   Math.hypot(quad.tl.x - prev.tl.x, quad.tl.y - prev.tl.y),
@@ -395,7 +444,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                   Math.hypot(quad.br.x - prev.br.x, quad.br.y - prev.br.y),
                   Math.hypot(quad.bl.x - prev.bl.x, quad.bl.y - prev.bl.y),
                 );
-                if (maxDelta < 10) {
+                if (maxDelta < moveTol) {
                   stableCountRef.current++;
                 } else {
                   stableCountRef.current = 0;
@@ -405,24 +454,28 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
               }
               lastQuadRef.current = quad;
 
-              if (settings.autoCaptureEnabled && stableCountRef.current >= 3) {
+              if (settings.autoCaptureEnabled && stableCountRef.current >= 2) {
                 await captureFromVideo();
               }
             } else {
-              setCornerLocked(false);
-              stableCountRef.current = 0;
-              lastQuadRef.current = null;
+              missCountRef.current++;
+              if (missCountRef.current >= 2) {
+                octx.clearRect(0, 0, overlay.width, overlay.height);
+                setCornerLocked(false);
+                stableCountRef.current = 0;
+                lastQuadRef.current = null;
+              }
             }
           }
         }
       }
 
       if (!cancelled) {
-        timerId = window.setTimeout(tick, 130);
+        timerId = window.setTimeout(tick, 90);
       }
     };
 
-    timerId = window.setTimeout(tick, 200);
+    timerId = window.setTimeout(tick, 120);
     return () => {
       cancelled = true;
       window.clearTimeout(timerId);
@@ -521,7 +574,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   return (
     <div className="relative flex h-[calc(100dvh-68px)] flex-col bg-slate-950 text-white">
       {/* Top Active Exam & Class Bar */}
-      <div className="z-10 flex items-center justify-between gap-1.5 bg-slate-900/90 px-3 py-2 pt-safe backdrop-blur">
+      <div className="z-10 flex items-center justify-between gap-1.5 bg-slate-900 px-3 py-2 pt-safe">
         <select
           value={activeExam.id}
           onChange={(e) => onSelectExam(e.target.value)}
@@ -596,9 +649,16 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       )}
 
       {/* Camera Viewfinder */}
-      <div className="relative flex-1 overflow-hidden">
-        <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-slate-950/70 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-xs">
-          v1.5 • {classes.length} lớp
+      <div
+        onClick={() => {
+          if (cameraState === 'active' && !processingMsg) {
+            void captureFromVideo();
+          }
+        }}
+        className={`relative flex-1 overflow-hidden ${cameraState === 'active' ? 'cursor-pointer' : ''}`}
+      >
+        <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-slate-950/80 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
+          v1.6 • {classes.length} lớp
         </div>
         <video
           ref={videoRef}
@@ -615,7 +675,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         {/* Guide Frame when not locked */}
         {cameraState === 'active' && !cornerLocked && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-            <div className="aspect-[1000/1380] h-[82%] max-w-full rounded-2xl border-2 border-dashed border-white/60">
+            <div className="aspect-[1000/1380] h-[76%] max-w-full rounded-2xl border-2 border-dashed border-white/60">
               <div className="flex h-full items-end justify-center pb-3">
                 <span className="rounded-full bg-slate-950/75 px-3 py-1 text-[11px] font-medium text-white">
                   Đưa 4 ô vuông đen ở 4 góc phiếu vào khung
@@ -627,13 +687,16 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
         {cameraState === 'active' && cornerLocked && (
           <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-full bg-emerald-600/90 px-3 py-1 text-xs font-bold text-white shadow">
-            Đã khóa 4 góc — Giữ yên...
+            Đã khóa 4 góc — Chạm để chụp hoặc giữ yên
           </div>
         )}
 
         {/* Fallback when camera blocked or non-HTTPS */}
         {(cameraState === 'denied' || cameraState === 'unavailable') && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 p-6 text-center">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 p-6 text-center"
+          >
             <AlertCircle className="h-10 w-10 text-amber-400" />
             <p className="mt-3 max-w-sm text-sm font-semibold text-white">
               {cameraError}
@@ -679,10 +742,16 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
         {/* Scan Error Banner */}
         {scanError && (
-          <div className="absolute right-3 bottom-3 left-3 z-20 flex items-center justify-between gap-2 rounded-2xl bg-rose-600/95 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-3 bottom-3 left-3 z-20 flex items-center justify-between gap-2 rounded-2xl bg-rose-600/95 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg"
+          >
             <span>{scanError}</span>
             <button
-              onClick={() => setScanError('')}
+              onClick={(e) => {
+                e.stopPropagation();
+                setScanError('');
+              }}
               className="shrink-0 rounded-lg bg-rose-800 px-2 py-1 text-[11px]"
             >
               Đóng
