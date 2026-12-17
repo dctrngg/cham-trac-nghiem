@@ -3,4 +3,6 @@ dist
 .DS_Store
 *.heic
 *.HEIC
+*.xlsx
+*.xls
 *.log

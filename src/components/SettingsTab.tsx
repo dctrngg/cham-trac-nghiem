@@ -11,6 +11,11 @@ import {
   Users,
 } from 'lucide-react';
 import { parseRosterFile, triggerBlobDownload } from '../core/excel';
+import {
+  BUNDLE_KEY_STORAGE_KEY,
+  extractKeyFromUrlOrText,
+  loadBundledClassesWithKey,
+} from '../core/encryptedBundle';
 import { parseGradebookWorkbook } from '../core/gradebookTemplate';
 import { exportFullBackupJson, importFullBackupJson } from '../db/database';
 import { loadFileToRgba } from '../omr/imageLoader';
@@ -37,9 +42,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onReloadAll,
 }) => {
   const [newClassName, setNewClassName] = useState('');
+  const [bundleLinkInput, setBundleLinkInput] = useState('');
   const [importMsg, setImportMsg] = useState('');
   const [diagResult, setDiagResult] = useState('');
   const [backupMsg, setBackupMsg] = useState('');
+
+  const handleLoadFromBundleLink = async () => {
+    const key = extractKeyFromUrlOrText(bundleLinkInput);
+    if (!key) {
+      alert('Link hoặc mã khóa không hợp lệ.');
+      return;
+    }
+    try {
+      const bundled = await loadBundledClassesWithKey(key);
+      localStorage.setItem(BUNDLE_KEY_STORAGE_KEY, key);
+      await onSaveClasses(bundled);
+      setBundleLinkInput('');
+      setImportMsg(
+        `Đã nạp ${bundled.length} lớp có sẵn (${bundled.reduce((s, c) => s + c.students.length, 0)} học sinh).`,
+      );
+    } catch (err) {
+      alert(
+        err instanceof Error
+          ? err.message
+          : 'Không giải mã được danh sách lớp. Kiểm tra lại link riêng.',
+      );
+    }
+  };
 
   const handleImportRoster = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -196,6 +225,25 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <p className="text-[11px] text-slate-500">
           Tải trực tiếp file Excel xuất từ <strong>SMAS / VnEdu / CSDL ngành</strong> (có thể chọn nhiều file hoặc 1 file nhiều sheet). App sẽ tự đọc STT, Họ tên và giữ nguyên file gốc để xuất điểm lại đúng cột.
         </p>
+
+        {!classes.some((c) => c.id.startsWith('cls_smas_')) && (
+          <div className="flex gap-2 rounded-xl bg-slate-50 p-2.5">
+            <input
+              type="text"
+              value={bundleLinkInput}
+              onChange={(e) => setBundleLinkInput(e.target.value)}
+              placeholder="Dán link riêng (#k=...) để nạp 6 lớp có sẵn"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+            <button
+              type="button"
+              onClick={handleLoadFromBundleLink}
+              className="shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white"
+            >
+              Nạp 6 lớp
+            </button>
+          </div>
+        )}
 
         {importMsg && (
           <div className="flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">

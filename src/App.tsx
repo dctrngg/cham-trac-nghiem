@@ -4,6 +4,11 @@ import { ExamsTab } from './components/ExamsTab';
 import { ResultsTab } from './components/ResultsTab';
 import { ScannerTab } from './components/ScannerTab';
 import { SettingsTab } from './components/SettingsTab';
+import {
+  BUNDLE_KEY_STORAGE_KEY,
+  extractKeyFromUrlOrText,
+  loadBundledClassesWithKey,
+} from './core/encryptedBundle';
 import { createHk1Tin10Exam, HK1_TIN10_EXAM_ID } from './core/hk1Preset';
 import {
   db,
@@ -30,12 +35,15 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<OmrSettings>(DEFAULT_OMR_SETTINGS);
 
   const loadAll = useCallback(async () => {
-    const [exList, clsList, subList, st] = await Promise.all([
+    const [exList, clsListRaw, subList, st] = await Promise.all([
       db.exams.orderBy('updatedAt').reverse().toArray(),
-      db.classes.orderBy('createdAt').reverse().toArray(),
+      db.classes.toArray(),
       db.submissions.orderBy('createdAt').reverse().toArray(),
       getOmrSettings(),
     ]);
+    const clsList = [...clsListRaw].sort((a, b) =>
+      a.name.localeCompare(b.name, 'vi', { numeric: true }),
+    );
     setExams(exList);
     setClasses(clsList);
     setSubmissions(subList);
@@ -50,10 +58,38 @@ export const App: React.FC = () => {
       const [existingHk1, stBefore, clsBefore] = await Promise.all([
         db.exams.get(HK1_TIN10_EXAM_ID),
         getOmrSettings(),
-        db.classes.orderBy('createdAt').reverse().toArray(),
+        db.classes.toArray(),
       ]);
+
+      // Auto-decrypt & load bundled 6 SMAS classes if private key is in URL hash or localStorage
+      let activeClsId = stBefore.activeClassId;
+      const urlKey = extractKeyFromUrlOrText(window.location.href);
+      const savedKey = localStorage.getItem(BUNDLE_KEY_STORAGE_KEY);
+      const bundleKey = urlKey || savedKey;
+
+      if (bundleKey) {
+        localStorage.setItem(BUNDLE_KEY_STORAGE_KEY, bundleKey);
+        const hasBundledClasses = clsBefore.some((c) =>
+          c.id.startsWith('cls_smas_'),
+        );
+        if (!hasBundledClasses) {
+          try {
+            const bundled = await loadBundledClassesWithKey(bundleKey);
+            if (bundled.length > 0) {
+              await db.classes.bulkPut(bundled);
+              if (!activeClsId) {
+                activeClsId = bundled[0].id;
+                await saveOmrSettings({ activeClassId: activeClsId });
+              }
+            }
+          } catch {
+            // Silently ignore if bundle key invalid or offline before cached
+          }
+        }
+      }
+
       if (!existingHk1 && !localStorage.getItem(seedFlag)) {
-        await db.exams.put(createHk1Tin10Exam(clsBefore[0]?.id));
+        await db.exams.put(createHk1Tin10Exam(activeClsId || clsBefore[0]?.id));
         localStorage.setItem(seedFlag, '1');
         if (!stBefore.activeExamId) {
           await saveOmrSettings({ activeExamId: HK1_TIN10_EXAM_ID });
@@ -122,10 +158,13 @@ export const App: React.FC = () => {
   const handleSaveClasses = async (clsList: ClassRoom[]) => {
     if (clsList.length === 0) return;
     await db.classes.bulkPut(clsList);
-    const all = await db.classes.orderBy('createdAt').reverse().toArray();
+    const allRaw = await db.classes.toArray();
+    const all = [...allRaw].sort((a, b) =>
+      a.name.localeCompare(b.name, 'vi', { numeric: true }),
+    );
     setClasses(all);
     if (!settings.activeClassId || !all.some((c) => c.id === settings.activeClassId)) {
-      await handleSelectActiveClass(clsList[0].id);
+      await handleSelectActiveClass(all[0].id);
     }
   };
 
