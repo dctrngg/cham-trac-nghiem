@@ -283,7 +283,7 @@ export function parseRosterFile(buffer: ArrayBuffer): StudentEntry[] {
 
   const header = nonEmpty[0].map((c) => String(c ?? '').trim().toLowerCase());
   let sbdCol = header.findIndex((h) => /sbd|số báo danh|so bao danh|mã hs|ma hs/.test(h));
-  let nameCol = header.findIndex((h) => /họ.*tên|ho.*ten|tên|ten|học sinh|hoc sinh/.test(h));
+  let nameCol = header.findIndex((h) => /họ.*tên|ho.*ten|tên\s*học\s*sinh|^tên$|^ten$/.test(h));
   let classCol = header.findIndex((h) => /^lớp$|^lop$|lớp|lop|phòng|phong/.test(h));
 
   let startRow = 1;

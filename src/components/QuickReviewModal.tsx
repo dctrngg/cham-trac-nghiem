@@ -10,7 +10,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { gradeSubmission, resolveAnswerKey } from '../core/grading';
+import { gradeSubmission, normalizeStt, resolveAnswerKey } from '../core/grading';
 import { renderAnnotatedSheet } from '../omr/renderer';
 import type { OmrResult } from '../omr/types';
 import type {
@@ -18,6 +18,7 @@ import type {
   ClassRoom,
   Exam,
   Part2QuestionAnswer,
+  SttMode,
   SubItemKey,
   Submission,
   TrueFalse,
@@ -35,6 +36,7 @@ interface QuickReviewModalProps {
   target: ReviewTarget;
   exam: Exam;
   classRoom?: ClassRoom;
+  sttMode?: SttMode;
   onSave: (submission: Submission) => Promise<void>;
   onCancel: () => void;
 }
@@ -46,6 +48,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   target,
   exam,
   classRoom,
+  sttMode = 'left2',
   onSave,
   onCancel,
 }) => {
@@ -146,17 +149,21 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     };
   }, [previewUrl]);
 
-  // Auto-match student from roster when SBD changes
+  // Auto-match student from roster when STT / SBD changes
   const handleSbdChange = (val: string) => {
     setSbd(val);
     setManualEdited(true);
     if (classRoom && val.trim()) {
-      const found = classRoom.students.find(
-        (st) => st.sbd.trim() === val.trim(),
-      );
+      const targetStt = normalizeStt(val);
+      const found = classRoom.students.find((st) => {
+        if (targetStt !== null && st.stt !== undefined && st.stt === targetStt) {
+          return true;
+        }
+        return st.sbd.trim() === val.trim();
+      });
       if (found) {
         setStudentName(found.name);
-        if (found.className) setClassName(found.className);
+        setClassName(found.className || classRoom.name);
       }
     }
   };
@@ -196,6 +203,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     try {
       const finalSub: Submission = {
         ...initial,
+        classId: initial.classId || classRoom?.id,
         sbd: sbd.trim(),
         studentName: studentName.trim(),
         className: className.trim(),
@@ -220,13 +228,15 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   const filteredStudents = useMemo(() => {
     if (!classRoom) return [];
     const q = rosterSearch.trim().toLowerCase();
-    if (!q) return classRoom.students.slice(0, 40);
+    if (!q) return classRoom.students.slice(0, 50);
     return classRoom.students
       .filter(
         (st) =>
-          st.name.toLowerCase().includes(q) || st.sbd.toLowerCase().includes(q),
+          st.name.toLowerCase().includes(q) ||
+          st.sbd.toLowerCase().includes(q) ||
+          (st.stt !== undefined && String(st.stt).includes(q)),
       )
-      .slice(0, 40);
+      .slice(0, 50);
   }, [classRoom, rosterSearch]);
 
   const flaggedQuestions = useMemo(() => {
@@ -398,7 +408,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-500">
-                  SBD
+                  {sttMode === 'left2' ? 'STT (2 số)' : 'SBD'}
                 </label>
                 <input
                   type="text"
@@ -459,7 +469,11 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                     <button
                       key={`${st.sbd}_${idx}`}
                       onClick={() => {
-                        setSbd(st.sbd);
+                        const nextId =
+                          sttMode === 'left2' && st.stt !== undefined
+                            ? String(st.stt).padStart(2, '0')
+                            : st.sbd;
+                        setSbd(nextId);
                         setStudentName(st.name);
                         setClassName(st.className || classRoom.name);
                         setShowRosterPicker(false);
@@ -468,6 +482,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                       className="flex w-full items-center justify-between rounded-lg bg-white px-2.5 py-1.5 text-left text-xs hover:bg-emerald-50"
                     >
                       <span className="font-semibold text-slate-800">
+                        {st.stt !== undefined ? `#${String(st.stt).padStart(2, '0')} — ` : ''}
                         {st.name}
                       </span>
                       <span className="font-mono text-slate-500">

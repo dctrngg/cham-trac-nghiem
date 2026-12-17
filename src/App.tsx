@@ -56,12 +56,18 @@ export const App: React.FC = () => {
 
   const activeExam =
     exams.find((e) => e.id === settings.activeExamId) || exams[0] || null;
-  const activeClass = activeExam
-    ? classes.find((c) => c.id === activeExam.classId)
-    : undefined;
+  const activeClass =
+    classes.find((c) => c.id === settings.activeClassId) ||
+    (activeExam ? classes.find((c) => c.id === activeExam.classId) : undefined) ||
+    classes[0];
 
   const handleSelectActiveExam = async (id: string) => {
     const next = await saveOmrSettings({ activeExamId: id });
+    setSettings(next);
+  };
+
+  const handleSelectActiveClass = async (id: string) => {
+    const next = await saveOmrSettings({ activeClassId: id });
     setSettings(next);
   };
 
@@ -97,15 +103,22 @@ export const App: React.FC = () => {
     setSubmissions((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const handleSaveClass = async (cls: ClassRoom) => {
-    await db.classes.put(cls);
-    const clsList = await db.classes.orderBy('createdAt').reverse().toArray();
-    setClasses(clsList);
+  const handleSaveClasses = async (clsList: ClassRoom[]) => {
+    if (clsList.length === 0) return;
+    await db.classes.bulkPut(clsList);
+    const all = await db.classes.orderBy('createdAt').reverse().toArray();
+    setClasses(all);
+    if (!settings.activeClassId || !all.some((c) => c.id === settings.activeClassId)) {
+      await handleSelectActiveClass(clsList[0].id);
+    }
   };
 
   const handleDeleteClass = async (id: string) => {
     await db.classes.delete(id);
     setClasses((prev) => prev.filter((c) => c.id !== id));
+    if (settings.activeClassId === id) {
+      await handleSelectActiveClass('');
+    }
   };
 
   if (!loaded) {
@@ -122,9 +135,11 @@ export const App: React.FC = () => {
         <ScannerTab
           exams={exams}
           activeExam={activeExam}
+          classes={classes}
           classRoom={activeClass}
           settings={settings}
           onSelectExam={handleSelectActiveExam}
+          onSelectClass={handleSelectActiveClass}
           onSaveSettings={handleSaveSettings}
           onSaveSubmission={handleSaveSubmission}
           onGoToExams={() => setTab('exams')}
@@ -145,11 +160,15 @@ export const App: React.FC = () => {
             <ResultsTab
               exams={exams}
               activeExamId={activeExam?.id}
+              activeClassId={activeClass?.id}
               submissions={submissions}
               classes={classes}
+              sttMode={settings.sttMode}
               onSelectExam={handleSelectActiveExam}
+              onSelectClass={handleSelectActiveClass}
               onUpdateSubmission={handleSaveSubmission}
               onDeleteSubmission={handleDeleteSubmission}
+              onGoToSettings={() => setTab('settings')}
             />
           )}
           {tab === 'settings' && (
@@ -157,7 +176,7 @@ export const App: React.FC = () => {
               classes={classes}
               settings={settings}
               totalSubmissions={submissions.length}
-              onSaveClass={handleSaveClass}
+              onSaveClasses={handleSaveClasses}
               onDeleteClass={handleDeleteClass}
               onSaveSettings={handleSaveSettings}
               onReloadAll={async () => {

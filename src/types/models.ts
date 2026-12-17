@@ -34,10 +34,22 @@ export interface Exam {
   answerKeys: Record<string, AnswerKey>;
 }
 
+export type SttMode = 'left2' | 'full8';
+
+export interface ScoreColumnInfo {
+  colIndex: number;
+  colLetter: string;
+  label: string;
+  pointCode?: string;
+}
+
 export interface StudentEntry {
+  stt?: number;
   sbd: string;
   name: string;
   className?: string;
+  rowIndex?: number;
+  studentId?: string;
 }
 
 export interface ClassRoom {
@@ -45,6 +57,12 @@ export interface ClassRoom {
   name: string;
   createdAt: number;
   students: StudentEntry[];
+  sourceFileName?: string;
+  sourceFileBuffer?: ArrayBuffer;
+  sourceSheetName?: string;
+  isSmasFormat?: boolean;
+  scoreColumns?: ScoreColumnInfo[];
+  defaultScoreCol?: string;
 }
 
 export type SubmissionFlag =
@@ -56,6 +74,7 @@ export type SubmissionFlag =
 export interface Submission {
   id: string;
   examId: string;
+  classId?: string;
   createdAt: number;
   sbd: string;
   studentName: string;
@@ -77,13 +96,15 @@ export interface Submission {
 
 export interface OmrSettings {
   id: 'default';
-  fillThreshold: number; // default ~0.26
-  ambiguityMargin: number; // default ~0.10
+  fillThreshold: number; // default ~0.21
+  ambiguityMargin: number; // default ~0.08
   offsetX: number; // -15..15
   offsetY: number; // -15..15
   autoCaptureEnabled: boolean;
   soundEnabled: boolean;
+  sttMode: SttMode;
   activeExamId?: string;
+  activeClassId?: string;
 }
 
 export const DEFAULT_OMR_SETTINGS: OmrSettings = {
@@ -94,6 +115,7 @@ export const DEFAULT_OMR_SETTINGS: OmrSettings = {
   offsetY: 0,
   autoCaptureEnabled: true,
   soundEnabled: true,
+  sttMode: 'left2',
 };
 
 export function createEmptyPart2Question(): Part2QuestionAnswer {

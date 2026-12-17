@@ -1,3 +1,5 @@
+import type { SttMode } from '../types/models';
+
 export interface Point {
   x: number;
   y: number;
@@ -53,6 +55,7 @@ export interface OmrProcessConfig {
   ambiguityMargin: number;
   offsetX: number;
   offsetY: number;
+  sttMode?: SttMode;
 }
 
 export interface OmrResult {

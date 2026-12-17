@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { parseRosterFile, triggerBlobDownload } from '../core/excel';
+import { parseGradebookWorkbook } from '../core/gradebookTemplate';
 import { exportFullBackupJson, importFullBackupJson } from '../db/database';
 import { loadFileToRgba } from '../omr/imageLoader';
 import { processSheetImage } from '../omr/reader';
@@ -20,7 +21,7 @@ interface SettingsTabProps {
   classes: ClassRoom[];
   settings: OmrSettings;
   totalSubmissions: number;
-  onSaveClass: (cls: ClassRoom) => Promise<void>;
+  onSaveClasses: (clsList: ClassRoom[]) => Promise<void>;
   onDeleteClass: (id: string) => Promise<void>;
   onSaveSettings: (patch: Partial<OmrSettings>) => Promise<void>;
   onReloadAll: () => Promise<void>;
@@ -30,37 +31,67 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   classes,
   settings,
   totalSubmissions,
-  onSaveClass,
+  onSaveClasses,
   onDeleteClass,
   onSaveSettings,
   onReloadAll,
 }) => {
   const [newClassName, setNewClassName] = useState('');
+  const [importMsg, setImportMsg] = useState('');
   const [diagResult, setDiagResult] = useState('');
   const [backupMsg, setBackupMsg] = useState('');
 
   const handleImportRoster = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
+    setImportMsg('');
+
     try {
-      const buf = await file.arrayBuffer();
-      const students = parseRosterFile(buf);
-      if (students.length === 0) {
-        alert('Không đọc được học sinh nào từ file Excel/CSV.');
+      const importedAll: ClassRoom[] = [];
+      for (const file of files) {
+        const buf = await file.arrayBuffer();
+        const isCsv = /\.csv$/i.test(file.name);
+        if (!isCsv) {
+          const parsedClasses = parseGradebookWorkbook(buf, file.name);
+          if (parsedClasses.length > 0) {
+            if (parsedClasses.length === 1 && newClassName.trim()) {
+              parsedClasses[0].name = newClassName.trim();
+            }
+            importedAll.push(...parsedClasses);
+            continue;
+          }
+        }
+        // CSV or simple roster fallback
+        const students = parseRosterFile(buf);
+        if (students.length > 0) {
+          const clsName =
+            newClassName.trim() ||
+            file.name.replace(/\.(xlsx|xls|csv)$/i, '') ||
+            'Lớp mới';
+          importedAll.push({
+            id: `cls_${Date.now()}_${importedAll.length}`,
+            name: clsName,
+            createdAt: Date.now() + importedAll.length,
+            students: students.map((st, idx) => ({
+              ...st,
+              stt: idx + 1,
+            })),
+          });
+        }
+      }
+
+      if (importedAll.length === 0) {
+        alert('Không đọc được danh sách học sinh nào từ file Excel/CSV đã chọn.');
         return;
       }
-      const clsName =
-        newClassName.trim() ||
-        file.name.replace(/\.(xlsx|xls|csv)$/i, '') ||
-        'Lớp mới';
-      await onSaveClass({
-        id: `cls_${Date.now()}`,
-        name: clsName,
-        createdAt: Date.now(),
-        students,
-      });
+
+      await onSaveClasses(importedAll);
       setNewClassName('');
+      const totalSt = importedAll.reduce((acc, c) => acc + c.students.length, 0);
+      setImportMsg(
+        `Đã nhập ${importedAll.length} lớp (${totalSt} học sinh) sẵn sàng ghép STT & xuất ngược vào file gốc.`,
+      );
     } catch {
       alert('Lỗi đọc file danh sách lớp.');
     }
@@ -80,13 +111,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         ambiguityMargin: settings.ambiguityMargin,
         offsetX: settings.offsetX,
         offsetY: settings.offsetY,
+        sttMode: settings.sttMode ?? 'left2',
       });
       if (!res.success) {
         setDiagResult(`Thất bại: ${res.error}`);
       } else {
         const snapped = res.anchorDebug.filter((a) => a.found).length;
         setDiagResult(
-          `OK! Khóa ${snapped}/${res.anchorDebug.length} mốc • Mã đề: ${res.examCode || 'trống'} • SBD: ${res.sbd || 'trống'} • Nghi ngờ: ${res.ambiguousItems.length} ô`,
+          `OK! Khóa ${snapped}/${res.anchorDebug.length} mốc • Mã đề: ${res.examCode || 'trống'} • ${settings.sttMode === 'full8' ? 'SBD' : 'STT'}: ${res.sbd || 'trống'} • Nghi ngờ: ${res.ambiguousItems.length} ô`,
         );
       }
     } catch {
@@ -134,11 +166,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </p>
       </div>
 
-      {/* Class Rosters */}
+      {/* Class Rosters & SMAS / VnEdu Gradebooks */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
           <Users className="h-4 w-4 text-emerald-600" />
-          Danh sách lớp (ghép tên theo SBD)
+          Bảng điểm lớp (SMAS / VnEdu / Excel)
         </div>
 
         <div className="flex gap-2">
@@ -146,14 +178,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             type="text"
             value={newClassName}
             onChange={(e) => setNewClassName(e.target.value)}
-            placeholder="Tên lớp (VD: 10A15)"
+            placeholder="Tên lớp (bỏ trống để tự lấy từ file)"
             className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
           />
           <label className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white">
-            <Plus className="h-4 w-4" /> Import Excel
+            <Plus className="h-4 w-4" /> Tải Excel lớp
             <input
               type="file"
               accept=".xlsx,.xls,.csv"
+              multiple
               onChange={handleImportRoster}
               className="hidden"
             />
@@ -161,24 +194,47 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
 
         <p className="text-[11px] text-slate-500">
-          File Excel gồm các cột: <code>SBD</code>, <code>Họ và tên</code>,{' '}
-          <code>Lớp</code>.
+          Tải trực tiếp file Excel xuất từ <strong>SMAS / VnEdu / CSDL ngành</strong> (có thể chọn nhiều file hoặc 1 file nhiều sheet). App sẽ tự đọc STT, Họ tên và giữ nguyên file gốc để xuất điểm lại đúng cột.
         </p>
+
+        {importMsg && (
+          <div className="flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> {importMsg}
+          </div>
+        )}
 
         {classes.length > 0 && (
           <div className="space-y-2 pt-1">
             {classes.map((cls) => (
               <div
                 key={cls.id}
-                className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2"
+                className="flex items-start justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5"
               >
-                <div>
-                  <div className="text-xs font-bold text-slate-800">
-                    {cls.name}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-800">
+                      Lớp {cls.name}
+                    </span>
+                    {cls.isSmasFormat && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                        SMAS
+                      </span>
+                    )}
+                    {cls.sourceFileBuffer && !cls.isSmasFormat && (
+                      <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                        Có file gốc
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-slate-500">
                     {cls.students.length} học sinh
+                    {cls.sourceFileName ? ` • ${cls.sourceFileName}` : ''}
                   </div>
+                  {cls.scoreColumns && cls.scoreColumns.length > 0 && (
+                    <div className="mt-1 truncate text-[10px] text-slate-500">
+                      Cột điểm: {cls.scoreColumns.map((c) => `${c.colLetter}(${c.label})`).join(', ')}
+                    </div>
+                  )}
                 </div>
                 <button
                   onClick={() => {
@@ -201,6 +257,41 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
           <Sliders className="h-4 w-4 text-emerald-600" />
           Tinh chỉnh nhận diện OMR (v31.0)
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-xs font-semibold text-slate-700">
+            Chế độ quét vùng Số báo danh (mục 7)
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onSaveSettings({ sttMode: 'left2' })}
+              className={`rounded-xl border px-3 py-2 text-left text-xs font-bold ${
+                (settings.sttMode ?? 'left2') === 'left2'
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              <div>STT 2 chữ số</div>
+              <div className="text-[10px] font-normal">2 cột ngoài cùng bên trái</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSaveSettings({ sttMode: 'full8' })}
+              className={`rounded-xl border px-3 py-2 text-left text-xs font-bold ${
+                settings.sttMode === 'full8'
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              <div>SBD đầy đủ</div>
+              <div className="text-[10px] font-normal">Tất cả 8 cột</div>
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Hỗ trợ nhận diện cả <strong>bút chì</strong> lẫn <strong>bút mực xanh / đen / tím</strong>.
+          </p>
         </div>
 
         <div>

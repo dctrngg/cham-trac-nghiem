@@ -1,7 +1,7 @@
 import type { Choice, Part2QuestionAnswer, TrueFalse } from '../types/models';
 import { detectSheetQuad } from './fiducials';
 import { warpPerspectiveRgba } from './homography';
-import { rgbaToGray } from './preprocess';
+import { rgbaToGray, rgbaToInkChannel } from './preprocess';
 import {
   BUBBLE_RADIUS,
   CANONICAL_H,
@@ -354,15 +354,17 @@ export function processSheetImage(
     CORNER_MARGIN_Y,
   );
   const gray = rgbaToGray(warpedRgba, CANONICAL_W, CANONICAL_H);
+  const ink = rgbaToInkChannel(warpedRgba, CANONICAL_W, CANONICAL_H);
 
   const anchorDebug: AnchorDebug[] = [];
   const questionDebug: QuestionBubbleDebug[] = [];
   const ambiguousItems: string[] = [];
 
-  // 1. Read SBD (8 columns x 10 digits)
+  // 1. Read STT / SBD (2 leftmost columns in left2 mode, or 8 columns in full8 mode)
+  const sbdColsToRead = (config.sttMode ?? 'left2') === 'left2' ? 2 : SBD_COLS;
   const sbdAnchors = resolveColumnAnchors(gray, CANONICAL_W, CANONICAL_H, SBD_ANCHOR, anchorDebug);
   const sbdDigits: (number | null)[] = [];
-  for (let col = 0; col < SBD_COLS; col++) {
+  for (let col = 0; col < sbdColsToRead; col++) {
     const samples: BubbleSample[] = [];
     for (let d = 0; d < 10; d++) {
       const relY = DIGIT_ROW_REL_Y_START + d * DIGIT_ROW_REL_Y_STEP;
@@ -374,13 +376,13 @@ export function processSheetImage(
         config.offsetX,
         config.offsetY,
       );
-      const rowWhite = estimateLocalPaperWhite(gray, CANONICAL_W, CANONICAL_H, pt.x - 14, pt.y - 12, pt.x + 14, pt.y + 12);
+      const rowWhite = estimateLocalPaperWhite(ink, CANONICAL_W, CANONICAL_H, pt.x - 14, pt.y - 12, pt.x + 14, pt.y + 12);
       samples.push({
         label: String(d),
         x: pt.x,
         y: pt.y,
         r: BUBBLE_RADIUS,
-        fillScore: measureBubbleFill(gray, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
+        fillScore: measureBubbleFill(ink, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
       });
     }
     const res = classifyBubbleGroup(samples, config.fillThreshold, config.ambiguityMargin);
@@ -406,13 +408,13 @@ export function processSheetImage(
         config.offsetX,
         config.offsetY,
       );
-      const rowWhite = estimateLocalPaperWhite(gray, CANONICAL_W, CANONICAL_H, pt.x - 14, pt.y - 12, pt.x + 14, pt.y + 12);
+      const rowWhite = estimateLocalPaperWhite(ink, CANONICAL_W, CANONICAL_H, pt.x - 14, pt.y - 12, pt.x + 14, pt.y + 12);
       samples.push({
         label: String(d),
         x: pt.x,
         y: pt.y,
         r: BUBBLE_RADIUS,
-        fillScore: measureBubbleFill(gray, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
+        fillScore: measureBubbleFill(ink, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
       });
     }
     const res = classifyBubbleGroup(samples, config.fillThreshold, config.ambiguityMargin);
@@ -437,7 +439,7 @@ export function processSheetImage(
     const relY = PART1_ROW_REL_Y_START + rowIdx * PART1_ROW_REL_Y_STEP;
     const rowCenterY = colAnchor.top.y + (colAnchor.bot.y - colAnchor.top.y) * relY + config.offsetY;
     const rowWhite = estimateLocalPaperWhite(
-      gray,
+      ink,
       CANONICAL_W,
       CANONICAL_H,
       colAnchor.top.x + 12,
@@ -460,7 +462,7 @@ export function processSheetImage(
         x: pt.x,
         y: pt.y,
         r: BUBBLE_RADIUS,
-        fillScore: measureBubbleFill(gray, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
+        fillScore: measureBubbleFill(ink, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
       };
     });
 
@@ -480,7 +482,7 @@ export function processSheetImage(
       const relY = PART2_ROW_REL_Y_START + rowIdx * PART2_ROW_REL_Y_STEP;
       const rowCenterY = colAnchor.top.y + (colAnchor.bot.y - colAnchor.top.y) * relY + config.offsetY;
       const rowWhite = estimateLocalPaperWhite(
-        gray,
+        ink,
         CANONICAL_W,
         CANONICAL_H,
         colAnchor.top.x + 12,
@@ -503,7 +505,7 @@ export function processSheetImage(
           x: pt.x,
           y: pt.y,
           r: BUBBLE_RADIUS,
-          fillScore: measureBubbleFill(gray, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
+          fillScore: measureBubbleFill(ink, CANONICAL_W, CANONICAL_H, pt.x, pt.y, BUBBLE_RADIUS, rowWhite),
         };
       });
 

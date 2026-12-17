@@ -9,7 +9,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import { gradeSubmission, resolveAnswerKey } from '../core/grading';
+import { gradeSubmission, normalizeStt, resolveAnswerKey } from '../core/grading';
 import { detectSheetQuad } from '../omr/fiducials';
 import { loadFileToRgba } from '../omr/imageLoader';
 import { processSheetImage } from '../omr/reader';
@@ -26,9 +26,11 @@ import { QuickReviewModal, type ReviewTarget } from './QuickReviewModal';
 interface ScannerTabProps {
   exams: Exam[];
   activeExam: Exam | null;
+  classes: ClassRoom[];
   classRoom?: ClassRoom;
   settings: OmrSettings;
   onSelectExam: (id: string) => Promise<void>;
+  onSelectClass: (id: string) => Promise<void>;
   onSaveSettings: (patch: Partial<OmrSettings>) => Promise<void>;
   onSaveSubmission: (sub: Submission) => Promise<void>;
   onGoToExams: () => void;
@@ -63,9 +65,11 @@ function playBeep() {
 export const ScannerTab: React.FC<ScannerTabProps> = ({
   exams,
   activeExam,
+  classes,
   classRoom,
   settings,
   onSelectExam,
+  onSelectClass,
   onSaveSettings,
   onSaveSubmission,
   onGoToExams,
@@ -163,6 +167,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           ambiguityMargin: settings.ambiguityMargin,
           offsetX: settings.offsetX,
           offsetY: settings.offsetY,
+          sttMode: settings.sttMode ?? 'left2',
         },
         precomputedQuad,
       );
@@ -189,13 +194,17 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         { sbd: omrResult.sbd },
       );
 
-      // Lookup student in linked class roster if SBD detected
+      // Lookup student in selected class roster by STT (normalized) or exact SBD
       let matchedStudentName = '';
       let matchedClassName = classRoom?.name || '';
       if (classRoom && omrResult.sbd) {
-        const found = classRoom.students.find(
-          (st) => st.sbd.trim() === omrResult.sbd.trim(),
-        );
+        const scannedStt = normalizeStt(omrResult.sbd);
+        const found = classRoom.students.find((st) => {
+          if (scannedStt !== null && st.stt !== undefined && st.stt === scannedStt) {
+            return true;
+          }
+          return st.sbd.trim() === omrResult.sbd.trim();
+        });
         if (found) {
           matchedStudentName = found.name;
           if (found.className) matchedClassName = found.className;
@@ -215,6 +224,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
       const submission: Submission = {
         id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         examId: activeExam.id,
+        classId: classRoom?.id,
         createdAt: Date.now(),
         sbd: omrResult.sbd,
         studentName: matchedStudentName,
@@ -496,19 +506,34 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
 
   return (
     <div className="relative flex h-[calc(100dvh-68px)] flex-col bg-slate-950 text-white">
-      {/* Top Active Exam Bar */}
-      <div className="z-10 flex items-center justify-between gap-2 bg-slate-900/90 px-3 py-2 pt-safe backdrop-blur">
+      {/* Top Active Exam & Class Bar */}
+      <div className="z-10 flex items-center justify-between gap-1.5 bg-slate-900/90 px-3 py-2 pt-safe backdrop-blur">
         <select
           value={activeExam.id}
           onChange={(e) => onSelectExam(e.target.value)}
-          className="min-w-0 flex-1 truncate rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-white"
+          className="min-w-0 flex-[1.2] truncate rounded-xl border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-bold text-white"
         >
           {exams.map((ex) => (
             <option key={ex.id} value={ex.id}>
-              {ex.name} ({Object.keys(ex.answerKeys).length} mã đề)
+              {ex.name} ({Object.keys(ex.answerKeys).length} mã)
             </option>
           ))}
         </select>
+
+        {classes.length > 0 && (
+          <select
+            value={classRoom?.id || ''}
+            onChange={(e) => onSelectClass(e.target.value)}
+            className="min-w-0 flex-1 truncate rounded-xl border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-bold text-emerald-300"
+            title="Chọn lớp đang chấm"
+          >
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                Lớp {c.name}
+              </option>
+            ))}
+          </select>
+        )}
 
         <button
           onClick={() =>
@@ -690,6 +715,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           }}
           exam={activeExam}
           classRoom={classRoom}
+          sttMode={settings.sttMode ?? 'left2'}
           onSave={async (sub) => {
             await onSaveSubmission(sub);
             setBatchDone((d) => d + 1);

@@ -28,7 +28,9 @@ export const db = new ChamThiDatabase();
 
 export async function getOmrSettings(): Promise<OmrSettings> {
   const existing = await db.settings.get('default');
-  if (existing) return existing;
+  if (existing) {
+    return { ...DEFAULT_OMR_SETTINGS, ...existing, id: 'default' };
+  }
   await db.settings.put(DEFAULT_OMR_SETTINGS);
   return DEFAULT_OMR_SETTINGS;
 }
@@ -79,6 +81,34 @@ function dataUrlToBlob(dataUrl: string): Blob | undefined {
   }
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer | undefined {
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  } catch {
+    return undefined;
+  }
+}
+
+interface SerializedClassRoom extends Omit<ClassRoom, 'sourceFileBuffer'> {
+  sourceFileBase64?: string;
+}
+
 interface SerializedSubmission extends Omit<Submission, 'annotatedImageBlob'> {
   annotatedImageBase64?: string;
 }
@@ -87,7 +117,7 @@ export interface FullBackupPayload {
   version: 1;
   exportedAt: number;
   exams: Exam[];
-  classes: ClassRoom[];
+  classes: SerializedClassRoom[];
   submissions: SerializedSubmission[];
   settings: OmrSettings;
 }
@@ -99,6 +129,16 @@ export async function exportFullBackupJson(): Promise<string> {
     db.submissions.toArray(),
     getOmrSettings(),
   ]);
+
+  const serializedClasses: SerializedClassRoom[] = classes.map((cls) => {
+    const { sourceFileBuffer, ...rest } = cls;
+    return {
+      ...rest,
+      sourceFileBase64: sourceFileBuffer
+        ? arrayBufferToBase64(sourceFileBuffer)
+        : undefined,
+    };
+  });
 
   const serializedSubs: SerializedSubmission[] = await Promise.all(
     submissions.map(async (sub) => {
@@ -114,7 +154,7 @@ export async function exportFullBackupJson(): Promise<string> {
     version: 1,
     exportedAt: Date.now(),
     exams,
-    classes,
+    classes: serializedClasses,
     submissions: serializedSubs,
     settings,
   };
@@ -136,6 +176,16 @@ export async function importFullBackupJson(jsonText: string): Promise<{
   ) {
     throw new Error('File sao lưu không đúng định dạng hợp lệ.');
   }
+
+  const restoredClasses: ClassRoom[] = parsed.classes.map((item) => {
+    const { sourceFileBase64, ...rest } = item;
+    return {
+      ...rest,
+      sourceFileBuffer: sourceFileBase64
+        ? base64ToArrayBuffer(sourceFileBase64)
+        : undefined,
+    };
+  });
 
   const restoredSubs: Submission[] = parsed.submissions.map((item) => {
     const { annotatedImageBase64, ...rest } = item;
@@ -159,7 +209,7 @@ export async function importFullBackupJson(jsonText: string): Promise<{
       await db.submissions.clear();
 
       if (parsed.exams!.length > 0) await db.exams.bulkPut(parsed.exams!);
-      if (parsed.classes!.length > 0) await db.classes.bulkPut(parsed.classes!);
+      if (restoredClasses.length > 0) await db.classes.bulkPut(restoredClasses);
       if (restoredSubs.length > 0) await db.submissions.bulkPut(restoredSubs);
       if (parsed.settings) {
         await db.settings.put({ ...DEFAULT_OMR_SETTINGS, ...parsed.settings, id: 'default' });
@@ -169,7 +219,7 @@ export async function importFullBackupJson(jsonText: string): Promise<{
 
   return {
     exams: parsed.exams.length,
-    classes: parsed.classes.length,
+    classes: restoredClasses.length,
     submissions: restoredSubs.length,
   };
 }

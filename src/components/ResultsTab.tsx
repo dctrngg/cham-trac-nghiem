@@ -2,12 +2,15 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
   FileSpreadsheet,
   Search,
   Trash2,
+  UploadCloud,
+  X,
 } from 'lucide-react';
 import {
   exportGradebookCsv,
@@ -15,42 +18,80 @@ import {
   sanitizeFilename,
   triggerBlobDownload,
 } from '../core/excel';
-import { computeExamStats } from '../core/grading';
-import type { ClassRoom, Exam, Submission } from '../types/models';
+import { exportScoresIntoOriginalExcel } from '../core/gradebookTemplate';
+import { computeExamStats, normalizeStt } from '../core/grading';
+import type {
+  ClassRoom,
+  Exam,
+  SttMode,
+  Submission,
+} from '../types/models';
 import { QuickReviewModal, type ReviewTarget } from './QuickReviewModal';
 
 interface ResultsTabProps {
   exams: Exam[];
   activeExamId?: string;
+  activeClassId?: string;
   submissions: Submission[];
   classes: ClassRoom[];
+  sttMode: SttMode;
   onSelectExam: (id: string) => Promise<void>;
+  onSelectClass: (id: string) => Promise<void>;
   onUpdateSubmission: (sub: Submission) => Promise<void>;
   onDeleteSubmission: (id: string) => Promise<void>;
+  onGoToSettings: () => void;
 }
 
 export const ResultsTab: React.FC<ResultsTabProps> = ({
   exams,
   activeExamId,
+  activeClassId,
   submissions,
   classes,
+  sttMode,
   onSelectExam,
+  onSelectClass,
   onUpdateSubmission,
   onDeleteSubmission,
+  onGoToSettings,
 }) => {
   const selectedExam =
     exams.find((e) => e.id === activeExamId) || exams[0] || null;
+  const [classFilter, setClassFilter] = useState<string>(
+    activeClassId || 'all',
+  );
   const [search, setSearch] = useState('');
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [editingTarget, setEditingTarget] = useState<ReviewTarget | null>(null);
 
+  // Round-trip SMAS/VnEdu export modal state
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [exportClassId, setExportClassId] = useState<string>(
+    activeClassId || classes.find((c) => c.sourceFileBuffer)?.id || classes[0]?.id || '',
+  );
+  const [targetColLetter, setTargetColLetter] = useState<string>('');
+  const [customColLetter, setCustomColLetter] = useState<string>('');
+  const [overwriteExisting, setOverwriteExisting] = useState(false);
+  const [exportStatusMsg, setExportStatusMsg] = useState('');
+  const [showMissingList, setShowMissingList] = useState(false);
+
   const examSubs = useMemo(() => {
     if (!selectedExam) return [];
     return submissions
       .filter((s) => s.examId === selectedExam.id)
+      .filter((s) => {
+        if (classFilter === 'all') return true;
+        const targetCls = classes.find((c) => c.id === classFilter);
+        if (!targetCls) return true;
+        return (
+          s.classId === targetCls.id ||
+          (!s.classId &&
+            s.className.toLowerCase() === targetCls.name.toLowerCase())
+        );
+      })
       .sort((a, b) => b.createdAt - a.createdAt);
-  }, [submissions, selectedExam]);
+  }, [submissions, selectedExam, classFilter, classes]);
 
   const filteredSubs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -71,9 +112,110 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
     [selectedExam, examSubs],
   );
 
-  const linkedClass = selectedExam
-    ? classes.find((c) => c.id === selectedExam.classId)
-    : undefined;
+  const activeClassObj =
+    classes.find((c) => c.id === (classFilter !== 'all' ? classFilter : activeClassId)) ||
+    (selectedExam ? classes.find((c) => c.id === selectedExam.classId) : undefined);
+
+  const templateClasses = useMemo(
+    () => classes.filter((c) => Boolean(c.sourceFileBuffer)),
+    [classes],
+  );
+
+  const selectedExportClass =
+    templateClasses.find((c) => c.id === exportClassId) || templateClasses[0];
+
+  const effectiveTargetCol =
+    (targetColLetter === '__custom__' ? customColLetter : targetColLetter) ||
+    selectedExportClass?.defaultScoreCol ||
+    selectedExportClass?.scoreColumns?.[0]?.colLetter ||
+    'I';
+
+  const previewMatchStats = useMemo(() => {
+    if (!selectedExportClass || !selectedExam) {
+      return { matched: 0, total: 0, missing: [] as ClassRoom['students'] };
+    }
+    const allExamSubs = submissions.filter((s) => s.examId === selectedExam.id);
+    const scoped = allExamSubs.filter(
+      (s) =>
+        s.classId === selectedExportClass.id ||
+        (!s.classId &&
+          (!s.className ||
+            s.className.toLowerCase() ===
+              selectedExportClass.name.toLowerCase())),
+    );
+    const pool = scoped.length > 0 ? scoped : allExamSubs;
+    const missing: ClassRoom['students'] = [];
+    let matched = 0;
+
+    for (const st of selectedExportClass.students) {
+      const hit = pool.find((s) => {
+        if (st.stt !== undefined && normalizeStt(s.sbd) === st.stt) return true;
+        if (st.sbd && s.sbd.trim().toLowerCase() === st.sbd.trim().toLowerCase()) {
+          return true;
+        }
+        return (
+          s.studentName.trim().toLowerCase() === st.name.trim().toLowerCase()
+        );
+      });
+      if (hit) matched++;
+      else missing.push(st);
+    }
+    return { matched, total: selectedExportClass.students.length, missing };
+  }, [selectedExportClass, selectedExam, submissions]);
+
+  const openTemplateExport = () => {
+    const preferred =
+      (classFilter !== 'all'
+        ? templateClasses.find((c) => c.id === classFilter)
+        : undefined) ||
+      templateClasses.find((c) => c.id === activeClassId) ||
+      templateClasses[0];
+
+    if (!preferred) {
+      if (
+        window.confirm(
+          'Chưa có file Excel bảng điểm gốc (SMAS / VnEdu). Bạn có muốn sang mục Lớp & Cài đặt để tải file lên không?',
+        )
+      ) {
+        onGoToSettings();
+      }
+      return;
+    }
+
+    setExportClassId(preferred.id);
+    setTargetColLetter(
+      preferred.defaultScoreCol || preferred.scoreColumns?.[0]?.colLetter || 'I',
+    );
+    setExportStatusMsg('');
+    setShowMissingList(false);
+    setShowTemplateModal(true);
+  };
+
+  const handleRunTemplateExport = async () => {
+    if (!selectedExportClass || !selectedExam) return;
+    setExportStatusMsg('');
+    try {
+      const allExamSubs = submissions.filter((s) => s.examId === selectedExam.id);
+      const res = await exportScoresIntoOriginalExcel(
+        selectedExportClass,
+        allExamSubs,
+        effectiveTargetCol,
+        { overwriteExisting },
+      );
+      triggerBlobDownload(res.blob, res.filename);
+      setExportStatusMsg(
+        `Đã xuất file ${res.filename}: điền ${res.filledCount}/${res.totalStudents} HS` +
+          (res.skippedExistingCount > 0
+            ? ` (giữ nguyên ${res.skippedExistingCount} ô đã có điểm)`
+            : '') +
+          (res.usedFallbackXls ? ' (chuyển từ .xls sang .xlsx)' : ''),
+      );
+    } catch (err) {
+      setExportStatusMsg(
+        err instanceof Error ? err.message : 'Lỗi xuất file Excel gốc.',
+      );
+    }
+  };
 
   if (!selectedExam) {
     return (
@@ -85,13 +227,44 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
           <h1 className="text-xl font-bold text-slate-900">Bảng điểm</h1>
+          <div className="flex shrink-0 gap-1.5">
+            <button
+              onClick={() => {
+                const blob = exportGradebookXlsx(selectedExam, examSubs);
+                triggerBlobDownload(
+                  blob,
+                  `${sanitizeFilename(selectedExam.name)}.xlsx`,
+                );
+              }}
+              disabled={examSubs.length === 0}
+              className="flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-40"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> Excel mới
+            </button>
+            <button
+              onClick={() => {
+                const blob = exportGradebookCsv(selectedExam, examSubs);
+                triggerBlobDownload(
+                  blob,
+                  `${sanitizeFilename(selectedExam.name)}.csv`,
+                );
+              }}
+              disabled={examSubs.length === 0}
+              className="flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" /> CSV
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
           <select
             value={selectedExam.id}
             onChange={(e) => onSelectExam(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800"
+            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800"
           >
             {exams.map((ex) => (
               <option key={ex.id} value={ex.id}>
@@ -99,36 +272,33 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
               </option>
             ))}
           </select>
+
+          <select
+            value={classFilter}
+            onChange={(e) => {
+              const val = e.target.value;
+              setClassFilter(val);
+              if (val !== 'all') onSelectClass(val);
+            }}
+            className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800"
+          >
+            <option value="all">Tất cả lớp</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                Lớp {c.name} ({c.students.length} HS)
+              </option>
+            ))}
+          </select>
         </div>
 
-        <div className="flex shrink-0 gap-1.5 self-end">
-          <button
-            onClick={() => {
-              const blob = exportGradebookXlsx(selectedExam, examSubs);
-              triggerBlobDownload(
-                blob,
-                `${sanitizeFilename(selectedExam.name)}.xlsx`,
-              );
-            }}
-            disabled={examSubs.length === 0}
-            className="flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
-          >
-            <FileSpreadsheet className="h-4 w-4" /> Excel
-          </button>
-          <button
-            onClick={() => {
-              const blob = exportGradebookCsv(selectedExam, examSubs);
-              triggerBlobDownload(
-                blob,
-                `${sanitizeFilename(selectedExam.name)}.csv`,
-              );
-            }}
-            disabled={examSubs.length === 0}
-            className="flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 disabled:opacity-40"
-          >
-            <Download className="h-4 w-4" /> CSV
-          </button>
-        </div>
+        {/* Prominent Round-trip Export Button */}
+        <button
+          onClick={openTemplateExport}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-xs active:bg-emerald-700"
+        >
+          <UploadCloud className="h-4 w-4" />
+          Xuất vào file Excel gốc (SMAS / VnEdu)
+        </button>
       </div>
 
       {/* Summary Cards */}
@@ -250,7 +420,7 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm tên, SBD, mã đề..."
+            placeholder="Tìm tên, STT, mã đề..."
             className="w-full text-xs focus:outline-none"
           />
         </div>
@@ -271,7 +441,7 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
         {filteredSubs.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
             {examSubs.length === 0
-              ? 'Chưa có bài chấm nào cho kỳ thi này.'
+              ? 'Chưa có bài chấm nào cho kỳ thi / lớp này.'
               : 'Không tìm thấy bài phù hợp với bộ lọc.'}
           </div>
         ) : (
@@ -293,15 +463,18 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-sm font-bold text-slate-900">
-                      {sub.studentName || (sub.sbd ? `SBD ${sub.sbd}` : 'Chưa điền tên')}
+                      {sub.studentName || (sub.sbd ? `STT ${sub.sbd}` : 'Chưa điền tên')}
                     </span>
                     {hasWarning && (
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                     )}
                   </div>
                   <div className="mt-0.5 flex flex-wrap gap-2 text-[11px] text-slate-500">
-                    <span>Mã đề: <strong>{sub.examCode || '---'}</strong></span>
-                    <span>SBD: {sub.sbd || 'Trống'}</span>
+                    {sub.className && <span>Lớp {sub.className}</span>}
+                    <span>Mã: <strong>{sub.examCode || '---'}</strong></span>
+                    <span>
+                      {sttMode === 'left2' ? 'STT' : 'SBD'}: {sub.sbd || 'Trống'}
+                    </span>
                     <span>
                       P1: {sub.part1Score}đ • P2: {sub.part2Score}đ
                     </span>
@@ -331,11 +504,166 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
         )}
       </div>
 
+      {/* Round-Trip Export Modal */}
+      {showTemplateModal && selectedExportClass && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 sm:items-center">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 pb-safe sm:rounded-3xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Điền điểm vào file Excel gốc
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Giữ nguyên tiêu đề, UUID học sinh và công thức TBM để import lại hệ thống
+                </p>
+              </div>
+              <button
+                onClick={() => setShowTemplateModal(false)}
+                className="rounded-full p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {templateClasses.length > 1 && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Chọn lớp cần xuất
+                </label>
+                <select
+                  value={selectedExportClass.id}
+                  onChange={(e) => {
+                    const cls = templateClasses.find(
+                      (c) => c.id === e.target.value,
+                    );
+                    setExportClassId(e.target.value);
+                    if (cls) {
+                      setTargetColLetter(
+                        cls.defaultScoreCol || cls.scoreColumns?.[0]?.colLetter || 'I',
+                      );
+                    }
+                    setExportStatusMsg('');
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold"
+                >
+                  {templateClasses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Lớp {c.name} ({c.sourceSheetName || c.sourceFileName})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+              <div>
+                <strong>File gốc:</strong> {selectedExportClass.sourceFileName}
+              </div>
+              <div>
+                <strong>Sheet:</strong> {selectedExportClass.sourceSheetName}
+                {selectedExportClass.isSmasFormat && (
+                  <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    Chuẩn SMAS
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Chọn cột điểm đích để điền
+              </label>
+              <select
+                value={targetColLetter || selectedExportClass.defaultScoreCol || 'I'}
+                onChange={(e) => setTargetColLetter(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900"
+              >
+                {(selectedExportClass.scoreColumns || []).map((col) => (
+                  <option key={col.colLetter} value={col.colLetter}>
+                    Cột {col.colLetter} — {col.label}
+                  </option>
+                ))}
+                <option value="__custom__">Nhập tên cột khác (A, B, ...)</option>
+              </select>
+
+              {targetColLetter === '__custom__' && (
+                <input
+                  type="text"
+                  value={customColLetter}
+                  onChange={(e) => setCustomColLetter(e.target.value.toUpperCase())}
+                  placeholder="VD: I hoặc H"
+                  className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold uppercase"
+                />
+              )}
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={overwriteExisting}
+                onChange={(e) => setOverwriteExisting(e.target.checked)}
+                className="h-4 w-4 rounded accent-emerald-600"
+              />
+              Ghi đè điểm nếu ô trong file gốc đã có số sẵn
+            </label>
+
+            {/* Matching summary */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                <span>
+                  Đã khớp: {previewMatchStats.matched}/{previewMatchStats.total} học sinh
+                </span>
+                {previewMatchStats.missing.length > 0 && (
+                  <button
+                    onClick={() => setShowMissingList(!showMissingList)}
+                    className="text-amber-700 underline"
+                  >
+                    {showMissingList
+                      ? 'Ẩn danh sách thiếu'
+                      : `Còn ${previewMatchStats.missing.length} HS chưa chấm`}
+                  </button>
+                )}
+              </div>
+
+              {showMissingList && previewMatchStats.missing.length > 0 && (
+                <div className="max-h-32 overflow-y-auto space-y-1 border-t border-slate-200 pt-2 text-[11px] text-slate-600">
+                  {previewMatchStats.missing.map((st, idx) => (
+                    <div key={idx}>
+                      STT {st.stt ?? '?'} — {st.name}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {exportStatusMsg && (
+              <div className="flex items-start gap-1.5 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{exportStatusMsg}</span>
+              </div>
+            )}
+
+            <button
+              onClick={handleRunTemplateExport}
+              disabled={previewMatchStats.matched === 0}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-sm active:bg-emerald-700 disabled:opacity-40"
+            >
+              <Download className="h-4 w-4" />
+              Tải file Excel để import hệ thống
+            </button>
+          </div>
+        </div>
+      )}
+
       {editingTarget && (
         <QuickReviewModal
           target={editingTarget}
           exam={selectedExam}
-          classRoom={linkedClass}
+          classRoom={
+            classes.find((c) => c.id === editingTarget.submission.classId) ||
+            activeClassObj
+          }
+          sttMode={sttMode}
           onSave={async (updated) => {
             await onUpdateSubmission(updated);
             setEditingTarget(null);

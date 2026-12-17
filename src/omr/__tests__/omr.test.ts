@@ -23,9 +23,14 @@ import {
   PART2_ROW_REL_Y_STEP,
   PART2_SUBITEMS,
   SBD_ANCHOR,
+  SBD_COL_OFFSETS_X,
 } from '../templateV31';
 
-function createSyntheticV31Sheet() {
+function createSyntheticV31Sheet(options?: {
+  rgb?: [number, number, number];
+  sttDigits?: [number, number];
+  smudgeSbdCol4?: boolean;
+}) {
   const w = CANONICAL_W;
   const h = CANONICAL_H;
   const data = new Uint8ClampedArray(w * h * 4);
@@ -46,15 +51,16 @@ function createSyntheticV31Sheet() {
     }
   };
 
-  const fillCircle = (cx: number, cy: number, rad: number, val = 45) => {
+  const [markR, markG, markB] = options?.rgb ?? [45, 45, 45];
+  const fillCircle = (cx: number, cy: number, rad: number) => {
     const r2 = rad * rad;
     for (let y = Math.floor(cy - rad); y <= Math.ceil(cy + rad); y++) {
       for (let x = Math.floor(cx - rad); x <= Math.ceil(cx + rad); x++) {
         if ((x - cx) ** 2 + (y - cy) ** 2 <= r2) {
           const idx = (y * w + x) * 4;
-          data[idx] = val;
-          data[idx + 1] = val;
-          data[idx + 2] = val;
+          data[idx] = markR;
+          data[idx + 1] = markG;
+          data[idx + 2] = markB;
         }
       }
     }
@@ -76,13 +82,39 @@ function createSyntheticV31Sheet() {
     fillRect(spec.botAnchor.x, spec.botAnchor.y, 24, 24, 15);
   }
 
+  // Optional 2-digit left STT + deliberate smudge in unused column 5 (index 4)
+  if (options?.sttDigits) {
+    options.sttDigits.forEach((d, col) => {
+      const relY = DIGIT_ROW_REL_Y_START + d * DIGIT_ROW_REL_Y_STEP;
+      const x =
+        SBD_ANCHOR.topAnchor.x +
+        (SBD_ANCHOR.botAnchor.x - SBD_ANCHOR.topAnchor.x) * relY +
+        SBD_COL_OFFSETS_X[col];
+      const y =
+        SBD_ANCHOR.topAnchor.y +
+        (SBD_ANCHOR.botAnchor.y - SBD_ANCHOR.topAnchor.y) * relY;
+      fillCircle(x, y, 7);
+    });
+  }
+  if (options?.smudgeSbdCol4) {
+    const relY = DIGIT_ROW_REL_Y_START + 7 * DIGIT_ROW_REL_Y_STEP;
+    const x =
+      SBD_ANCHOR.topAnchor.x +
+      (SBD_ANCHOR.botAnchor.x - SBD_ANCHOR.topAnchor.x) * relY +
+      SBD_COL_OFFSETS_X[4];
+    const y =
+      SBD_ANCHOR.topAnchor.y +
+      (SBD_ANCHOR.botAnchor.y - SBD_ANCHOR.topAnchor.y) * relY;
+    fillCircle(x, y, 7);
+  }
+
   // Fill exam code "0284"
   const codeDigits = [0, 2, 8, 4];
   codeDigits.forEach((d, col) => {
     const relY = DIGIT_ROW_REL_Y_START + d * DIGIT_ROW_REL_Y_STEP;
     const x = CODE_ANCHOR.topAnchor.x + (CODE_ANCHOR.botAnchor.x - CODE_ANCHOR.topAnchor.x) * relY + CODE_COL_OFFSETS_X[col];
     const y = CODE_ANCHOR.topAnchor.y + (CODE_ANCHOR.botAnchor.y - CODE_ANCHOR.topAnchor.y) * relY;
-    fillCircle(x, y, 7, 45);
+    fillCircle(x, y, 7);
   });
 
   // Fill Part I: Q1=B, Q2=D, Q11=C
@@ -99,7 +131,7 @@ function createSyntheticV31Sheet() {
     const cIdx = PART1_CHOICES.indexOf(choice);
     const x = spec.topAnchor.x + (spec.botAnchor.x - spec.topAnchor.x) * relY + PART1_CHOICE_OFFSETS_X[cIdx];
     const y = spec.topAnchor.y + (spec.botAnchor.y - spec.topAnchor.y) * relY;
-    fillCircle(x, y, 7, 45);
+    fillCircle(x, y, 7);
   }
 
   // Fill Part II Q1: a=Đ, b=S, c=Đ, d=S
@@ -110,7 +142,7 @@ function createSyntheticV31Sheet() {
     const cIdx = PART2_CHOICES.indexOf(p2Marks[rIdx]);
     const x = spec.topAnchor.x + (spec.botAnchor.x - spec.topAnchor.x) * relY + PART2_CHOICE_OFFSETS_X[cIdx];
     const y = spec.topAnchor.y + (spec.botAnchor.y - spec.topAnchor.y) * relY;
-    fillCircle(x, y, 7, 45);
+    fillCircle(x, y, 7);
   });
 
   return { width: w, height: h, data };
@@ -126,6 +158,7 @@ describe('OMR v31.0 Engine', () => {
       ambiguityMargin: 0.08,
       offsetX: 0,
       offsetY: 0,
+      sttMode: 'left2',
     });
 
     expect(res.success).toBe(true);
@@ -134,6 +167,31 @@ describe('OMR v31.0 Engine', () => {
     expect(res.part1Answers[0]).toBe('B');
     expect(res.part1Answers[1]).toBe('D');
     expect(res.part1Answers[2]).toBeNull();
+    expect(res.part1Answers[10]).toBe('C');
+    expect(res.part2Answers[0]).toEqual({ a: 'Đ', b: 'S', c: 'Đ', d: 'S' });
+  });
+
+  it('reads light blue ballpoint ink and 2-digit left STT while ignoring unused SBD column smudges', () => {
+    const img = createSyntheticV31Sheet({
+      rgb: [90, 160, 235],
+      sttDigits: [0, 5],
+      smudgeSbdCol4: true,
+    });
+    const res = processSheetImage(img.data, img.width, img.height, {
+      part1Count: 24,
+      part2Count: 4,
+      fillThreshold: 0.21,
+      ambiguityMargin: 0.08,
+      offsetX: 0,
+      offsetY: 0,
+      sttMode: 'left2',
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.sbd).toBe('05');
+    expect(res.examCode).toBe('0284');
+    expect(res.part1Answers[0]).toBe('B');
+    expect(res.part1Answers[1]).toBe('D');
     expect(res.part1Answers[10]).toBe('C');
     expect(res.part2Answers[0]).toEqual({ a: 'Đ', b: 'S', c: 'Đ', d: 'S' });
   });

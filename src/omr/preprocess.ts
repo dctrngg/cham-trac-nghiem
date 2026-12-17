@@ -10,6 +10,23 @@ export function rgbaToGray(rgba: Uint8ClampedArray, width: number, height: numbe
   return gray;
 }
 
+/**
+ * Darkest-channel intensity per pixel: min(R, G, B).
+ * Makes blue ballpoint ink, light blue ink, purple fountain ink, black ink,
+ * and graphite pencil all stand out sharply against paper.
+ */
+export function rgbaToInkChannel(rgba: Uint8ClampedArray, width: number, height: number): Uint8Array {
+  const n = width * height;
+  const ink = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const r = rgba[j];
+    const g = rgba[j + 1];
+    const b = rgba[j + 2];
+    ink[i] = r < g ? (r < b ? r : b) : g < b ? g : b;
+  }
+  return ink;
+}
+
 export function downscaleGray(
   gray: Uint8Array,
   srcW: number,

@@ -31,6 +31,14 @@ export interface GradeResult {
   flags: SubmissionFlag[];
 }
 
+export function normalizeStt(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return null;
+  const num = Number.parseInt(trimmed, 10);
+  return Number.isFinite(num) ? num : null;
+}
+
 export function roundScore(value: number, decimalPlaces: number): number {
   const factor = Math.pow(10, Math.max(0, Math.min(4, decimalPlaces)));
   return Math.round((value + Number.EPSILON) * factor) / factor;
