@@ -224,4 +224,74 @@ describe('gradebookTemplate SMAS parser and surgical round-trip exporter', () =>
     const wbXml = await zip.file('xl/workbook.xml')!.async('string');
     expect(wbXml).toContain('fullCalcOnLoad="1"');
   });
+
+  it('preserves adjacent formula cells and valid XML when SMAS uses BOM, self-closing empty cells, and <calcPr fullCalcOnLoad="1" />', async () => {
+    const baseBuf = buildSyntheticSmasWorkbookBuffer();
+    const zip = await JSZip.loadAsync(baseBuf);
+
+    // Inject real SMAS workbook.xml pattern with BOM + space before />
+    const wbXml = await zip.file('xl/workbook.xml')!.async('string');
+    const smasWbXml =
+      '\uFEFF' +
+      wbXml.replace(
+        /<calcPr[^>]*\/?>|<\/workbook>/,
+        (m) => (m === '</workbook>' ? '<calcPr fullCalcOnLoad="1" /></workbook>' : '<calcPr fullCalcOnLoad="1" />'),
+      );
+    zip.file('xl/workbook.xml', smasWbXml);
+
+    // Inject self-closing empty <c r="I14" s="6"/> immediately before formula <c r="J14" ...>
+    let sheetXml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+    sheetXml = sheetXml.replace(
+      /(<row\b[^>]*\br="14"[^>]*>)[\s\S]*?(<\/row>)/,
+      '$1<c r="A14" s="8"><v>1</v></c><c r="D14" t="str"><v>Học Sinh Một</v></c><c r="I14" s="6"/><c r="J14" s="6"><f>ROUND((E14+H14*2+I14*3)/6,1)</f></c>$2',
+    );
+    zip.file('xl/worksheets/sheet1.xml', '\uFEFF' + sheetXml);
+
+    const smasBuf = (await zip.generateAsync({ type: 'arraybuffer' })) as ArrayBuffer;
+    const [cls] = parseGradebookWorkbook(smasBuf, 'SDGHS_10A99.xlsx');
+    const submissions: Submission[] = [
+      {
+        id: 'sub1',
+        examId: 'exam1',
+        classId: cls.id,
+        createdAt: 100,
+        sbd: '01',
+        studentName: '',
+        className: '10A99',
+        examCode: '0284',
+        detectedExamCode: '0284',
+        part1Answers: [],
+        part2Answers: [],
+        part1CorrectCount: 0,
+        part1Score: 0,
+        part2Score: 0,
+        totalScore: 8.5,
+        flags: [],
+        ambiguousItems: [],
+      },
+    ];
+
+    const result = await exportScoresIntoOriginalExcel(cls, submissions, 'I', {
+      overwriteExisting: true,
+    });
+    const outBuf = await result.blob.arrayBuffer();
+    const outZip = await JSZip.loadAsync(outBuf);
+
+    const outWbXml = await outZip.file('xl/workbook.xml')!.async('string');
+    expect(outWbXml.startsWith('<?xml')).toBe(true);
+    expect(outWbXml).not.toContain('//>');
+    expect(outWbXml).toContain('fullCalcOnLoad="1"');
+
+    const outSheetXml = await outZip.file('xl/worksheets/sheet1.xml')!.async('string');
+    expect(outSheetXml.startsWith('<?xml')).toBe(true);
+    expect(outSheetXml).toContain('<c r="I14" s="6"><v>8.5</v></c>');
+    expect(outSheetXml).toContain(
+      '<c r="J14" s="6"><f>ROUND((E14+H14*2+I14*3)/6,1)</f></c>',
+    );
+
+    const outWb = XLSX.read(outBuf, { type: 'array', sheetStubs: true });
+    const outWs = outWb.Sheets['Tin hoc 10A99'];
+    expect(outWs['I14']?.v).toBe(8.5);
+    expect(outWs['J14']?.f).toBe('ROUND((E14+H14*2+I14*3)/6,1)');
+  });
 });

@@ -26,6 +26,22 @@ import {
 
 type TabId = 'scan' | 'exams' | 'results' | 'settings';
 
+function safeLocalStorageGet(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeLocalStorageSet(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage restriction errors in Private Mode / WebViews
+  }
+}
+
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('exams');
   const [loaded, setLoaded] = useState(false);
@@ -59,11 +75,11 @@ export const App: React.FC = () => {
 
     let activeClsId = stBefore.activeClassId;
     const urlKey = extractKeyFromUrlOrText(window.location.href);
-    const savedKey = localStorage.getItem(BUNDLE_KEY_STORAGE_KEY);
+    const savedKey = safeLocalStorageGet(BUNDLE_KEY_STORAGE_KEY);
     const bundleKey = urlKey || savedKey;
 
     if (bundleKey) {
-      localStorage.setItem(BUNDLE_KEY_STORAGE_KEY, bundleKey);
+      safeLocalStorageSet(BUNDLE_KEY_STORAGE_KEY, bundleKey);
       const hasBundledClasses = clsBefore.some((c) =>
         c.id.startsWith('cls_smas_'),
       );
@@ -98,9 +114,9 @@ export const App: React.FC = () => {
 
       const { activeClsId } = await tryLoadBundleFromUrlOrStorage();
 
-      if (!existingHk1 && !localStorage.getItem(seedFlag)) {
+      if (!existingHk1 && !safeLocalStorageGet(seedFlag)) {
         await db.exams.put(createHk1Tin10Exam(activeClsId || clsBefore[0]?.id));
-        localStorage.setItem(seedFlag, '1');
+        safeLocalStorageSet(seedFlag, '1');
         if (!stBefore.activeExamId) {
           await saveOmrSettings({ activeExamId: HK1_TIN10_EXAM_ID });
         }
@@ -166,9 +182,23 @@ export const App: React.FC = () => {
   };
 
   const handleSaveSubmission = async (sub: Submission) => {
-    await db.submissions.put(sub);
-    const subList = await db.submissions.orderBy('createdAt').reverse().toArray();
-    setSubmissions(subList);
+    try {
+      await db.submissions.put(sub);
+      const subList = await db.submissions.orderBy('createdAt').reverse().toArray();
+      setSubmissions(subList);
+    } catch {
+      const { annotatedImageBlob: _drop, ...liteSub } = sub;
+      try {
+        await db.submissions.put(liteSub);
+        const subList = await db.submissions.orderBy('createdAt').reverse().toArray();
+        setSubmissions(subList);
+      } catch {
+        setSubmissions((prev) => [liteSub, ...prev.filter((x) => x.id !== liteSub.id)]);
+        window.alert(
+          'Trình duyệt đang chặn bộ nhớ (VD: mở trong Zalo/Ẩn danh). Điểm tạm lưu trên phiên này — hãy mở bằng Safari/Chrome thường để lưu vĩnh viễn.',
+        );
+      }
+    }
   };
 
   const handleDeleteSubmission = async (id: string) => {

@@ -658,7 +658,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         className={`relative flex-1 overflow-hidden ${cameraState === 'active' ? 'cursor-pointer' : ''}`}
       >
         <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-slate-950/80 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
-          v1.6 • {classes.length} lớp
+          v1.7 • {classes.length} lớp
         </div>
         <video
           ref={videoRef}

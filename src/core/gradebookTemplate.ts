@@ -430,7 +430,7 @@ function patchSheetXmlCells(
 
       const cellRef = `${upperCol}${rowNum}`;
       const cellRegex = new RegExp(
-        `<c\\b[^>]*\\br="${cellRef}"[^>]*(?:\\/>|>[\\s\\S]*?<\\/c>)`,
+        `<c\\b(?:\\s+[^\\s=>/]+="[^"]*")*\\s+r="${cellRef}"(?:\\s+[^\\s=>/]+="[^"]*")*\\s*(?:\\/>|>[\\s\\S]*?<\\/c>)`,
       );
       const existingCellMatch = inner.match(cellRegex);
 
@@ -458,7 +458,8 @@ function patchSheetXmlCells(
         nextInner = inner.replace(cellRegex, newCellXml);
       } else {
         // Insert in sorted column order inside <row>
-        const cTagRegex = /<c\b[^>]*\br="([A-Z]+)\d+"[^>]*(?:\/>|>[\s\S]*?<\/c>)/g;
+        const cTagRegex =
+          /<c\b(?:\s+[^\s=>/]+="[^"]*")*\s+r="([A-Z]+)\d+"(?:\s+[^\s=>/]+="[^"]*")*\s*(?:\/>|>[\s\S]*?<\/c>)/g;
         let insertPos = inner.length;
         let m: RegExpExecArray | null;
         while ((m = cTagRegex.exec(inner)) !== null) {
@@ -476,7 +477,7 @@ function patchSheetXmlCells(
     },
   );
 
-  return { xml: patchedXml, filledCount, skippedExistingCount };
+  return { xml: patchedXml.replace(/^\uFEFF/, ''), filledCount, skippedExistingCount };
 }
 
 export async function exportScoresIntoOriginalExcel(
@@ -535,18 +536,22 @@ export async function exportScoresIntoOriginalExcel(
           colLetter,
           options.overwriteExisting,
         );
-        zip.file(sheetXmlPath, patched.xml);
+        zip.file(sheetXmlPath, patched.xml.replace(/^\uFEFF/, ''));
 
-        // Ensure Excel recalculates formulas on open
-        let nextWbXml = workbookXml;
+        // Ensure Excel/Google Sheets recalculates formulas on open without corrupting self-closing <calcPr ... />
+        let nextWbXml = workbookXml.replace(/^\uFEFF/, '');
         if (/<calcPr\b[^>]*>/i.test(nextWbXml)) {
-          nextWbXml = nextWbXml.replace(/<calcPr\b([^>]*)\/?>/i, (full, attrs: string) => {
-            const selfClose = full.endsWith('/>') ? '/>' : '>';
-            if (/fullCalcOnLoad=/i.test(attrs)) {
-              return `<calcPr${attrs.replace(/fullCalcOnLoad="[^"]*"/i, 'fullCalcOnLoad="1"')}${selfClose}`;
-            }
-            return `<calcPr${attrs} fullCalcOnLoad="1"${selfClose}`;
-          });
+          nextWbXml = nextWbXml.replace(
+            /<calcPr\b([^>]*?)\s*(\/?)>/i,
+            (_full, rawAttrs: string, slash: string) => {
+              const attrs = rawAttrs.replace(/\s*\/$/, '');
+              const selfClose = slash === '/' ? '/>' : '>';
+              if (/fullCalcOnLoad=/i.test(attrs)) {
+                return `<calcPr${attrs.replace(/fullCalcOnLoad="[^"]*"/i, 'fullCalcOnLoad="1"')}${selfClose}`;
+              }
+              return `<calcPr${attrs} fullCalcOnLoad="1"${selfClose}`;
+            },
+          );
         } else {
           nextWbXml = nextWbXml.replace(
             '</workbook>',
@@ -557,6 +562,7 @@ export async function exportScoresIntoOriginalExcel(
 
         const blob = await zip.generateAsync({
           type: 'blob',
+          compression: 'DEFLATE',
           mimeType:
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         });

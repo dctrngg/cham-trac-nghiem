@@ -94,6 +94,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   const [rosterSearch, setRosterSearch] = useState('');
   const [zoomSheet, setZoomSheet] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [previewBlob, setPreviewBlob] = useState<Blob | undefined>(
     initial.annotatedImageBlob,
   );
@@ -112,6 +113,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     setPreviewBlob(target.submission.annotatedImageBlob);
     setShowRosterPicker(false);
     setZoomSheet(false);
+    setSaveError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target.submission.id]);
 
@@ -243,6 +245,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
 
   const handleConfirmSave = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       const finalSub: Submission = {
         ...initial,
@@ -262,6 +265,12 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
         annotatedImageBlob: previewBlob,
       };
       await onSave(finalSub);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể lưu bài chấm trên trình duyệt này.',
+      );
     } finally {
       setSaving(false);
     }
@@ -835,6 +844,12 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
           )}
         </div>
       </div>
+
+      {saveError && (
+        <div className="fixed inset-x-0 bottom-[66px] z-50 mx-3 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 shadow-lg">
+          {saveError}
+        </div>
+      )}
 
       {/* Sticky Bottom Actions */}
       <div className="fixed inset-x-0 bottom-0 flex gap-3 border-t border-slate-200 bg-white px-4 py-3 pb-safe">
