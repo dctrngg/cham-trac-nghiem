@@ -206,6 +206,18 @@ export const App: React.FC = () => {
     setSubmissions((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const handleDeleteSubmissions = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    await db.submissions.bulkDelete(ids);
+    const idSet = new Set(ids);
+    setSubmissions((prev) => prev.filter((s) => !idSet.has(s.id)));
+  };
+
+  const handleClearAllSubmissions = async () => {
+    await db.submissions.clear();
+    setSubmissions([]);
+  };
+
   const handleSaveClasses = async (clsList: ClassRoom[]) => {
     if (clsList.length === 0) return;
     await db.classes.bulkPut(clsList);
@@ -275,6 +287,7 @@ export const App: React.FC = () => {
               onSelectClass={handleSelectActiveClass}
               onUpdateSubmission={handleSaveSubmission}
               onDeleteSubmission={handleDeleteSubmission}
+              onDeleteSubmissions={handleDeleteSubmissions}
               onGoToSettings={() => setTab('settings')}
             />
           )}
@@ -286,6 +299,7 @@ export const App: React.FC = () => {
               onSaveClasses={handleSaveClasses}
               onDeleteClass={handleDeleteClass}
               onSaveSettings={handleSaveSettings}
+              onClearAllSubmissions={handleClearAllSubmissions}
               onReloadAll={async () => {
                 await loadAll();
               }}

@@ -39,6 +39,7 @@ interface ResultsTabProps {
   onSelectClass: (id: string) => Promise<void>;
   onUpdateSubmission: (sub: Submission) => Promise<void>;
   onDeleteSubmission: (id: string) => Promise<void>;
+  onDeleteSubmissions: (ids: string[]) => Promise<void>;
   onGoToSettings: () => void;
 }
 
@@ -53,6 +54,7 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
   onSelectClass,
   onUpdateSubmission,
   onDeleteSubmission,
+  onDeleteSubmissions,
   onGoToSettings,
 }) => {
   const selectedExam =
@@ -435,6 +437,34 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
           <AlertTriangle className="h-3.5 w-3.5" /> Cần xem lại
         </button>
       </div>
+
+      {/* Bulk Delete Bar */}
+      {examSubs.length > 0 && (() => {
+        const selectedClassName =
+          classFilter !== 'all'
+            ? classes.find((c) => c.id === classFilter)?.name
+            : undefined;
+        const label = selectedClassName
+          ? `Xóa ${examSubs.length} bài lớp ${selectedClassName}`
+          : `Xóa tất cả (${examSubs.length} bài)`;
+        const confirmMsg = selectedClassName
+          ? `Xóa ${examSubs.length} bài đã chấm của lớp ${selectedClassName}?\n\nDanh sách lớp và bộ đáp án vẫn được giữ nguyên.`
+          : `Xóa tất cả ${examSubs.length} bài đã chấm trong kỳ thi này?\n\nDanh sách lớp và bộ đáp án vẫn được giữ nguyên.`;
+        return (
+          <div className="flex justify-end">
+            <button
+              onClick={async () => {
+                if (window.confirm(confirmMsg)) {
+                  await onDeleteSubmissions(examSubs.map((s) => s.id));
+                }
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:bg-rose-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> {label}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Submissions List */}
       <div className="space-y-2">

@@ -29,6 +29,7 @@ interface SettingsTabProps {
   onSaveClasses: (clsList: ClassRoom[]) => Promise<void>;
   onDeleteClass: (id: string) => Promise<void>;
   onSaveSettings: (patch: Partial<OmrSettings>) => Promise<void>;
+  onClearAllSubmissions: () => Promise<void>;
   onReloadAll: () => Promise<void>;
 }
 
@@ -39,6 +40,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onSaveClasses,
   onDeleteClass,
   onSaveSettings,
+  onClearAllSubmissions,
   onReloadAll,
 }) => {
   const [newClassName, setNewClassName] = useState('');
@@ -196,7 +198,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           Quản lý danh sách học sinh, tinh chỉnh nhận diện và sao lưu offline
         </p>
         <p className="mt-1 text-[11px] font-semibold text-emerald-700">
-          Phiên bản v1.7 • Đã nạp {classes.length} lớp ({totalStudents} HS)
+          Phiên bản v1.8 • Đã nạp {classes.length} lớp ({totalStudents} HS)
         </p>
       </div>
 
@@ -484,6 +486,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             />
           </label>
         </div>
+
+        <button
+          onClick={async () => {
+            if (
+              window.confirm(
+                `Xóa TOÀN BỘ ${totalSubmissions} bài đã chấm để chấm lại từ đầu?\n\nDanh sách 6 lớp và các mã đề đáp án vẫn được giữ nguyên.`,
+              )
+            ) {
+              await onClearAllSubmissions();
+              setBackupMsg('Đã xóa toàn bộ bài đã chấm. Bạn có thể chấm lại từ đầu.');
+            }
+          }}
+          disabled={totalSubmissions === 0}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 py-2.5 text-xs font-bold text-rose-700 active:bg-rose-100 disabled:opacity-40"
+        >
+          <Trash2 className="h-4 w-4" /> Xóa toàn bộ bài đã chấm ({totalSubmissions} bài)
+        </button>
 
         {backupMsg && (
           <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
