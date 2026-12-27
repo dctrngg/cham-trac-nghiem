@@ -198,7 +198,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           Quản lý danh sách học sinh, tinh chỉnh nhận diện và sao lưu offline
         </p>
         <p className="mt-1 text-[11px] font-semibold text-emerald-700">
-          Phiên bản v1.9 • Đã nạp {classes.length} lớp ({totalStudents} HS)
+          Phiên bản v2.0 • Đã nạp {classes.length} lớp ({totalStudents} HS)
         </p>
       </div>
 

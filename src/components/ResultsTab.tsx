@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   BarChart3,
   CheckCircle2,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
   matchSubmissionForStudent,
 } from '../core/gradebookTemplate';
 import { computeExamStats, normalizeStt } from '../core/grading';
+import { exportAllClassesLookupZip } from '../core/lookupExport';
 import type {
   ClassRoom,
   Exam,
@@ -80,6 +82,13 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
   const [overwriteExisting, setOverwriteExisting] = useState(false);
   const [exportStatusMsg, setExportStatusMsg] = useState('');
   const [showMissingList, setShowMissingList] = useState(false);
+  const [zipExportProgress, setZipExportProgress] = useState('');
+  const [zipExportMsg, setZipExportMsg] = useState('');
+
+  const allExamSubs = useMemo(() => {
+    if (!selectedExam) return [];
+    return submissions.filter((s) => s.examId === selectedExam.id);
+  }, [submissions, selectedExam]);
 
   const examSubs = useMemo(() => {
     if (!selectedExam) return [];
@@ -224,6 +233,32 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
     }
   };
 
+  const handleExportAllClassesZip = async () => {
+    if (!selectedExam || allExamSubs.length === 0 || zipExportProgress) return;
+    setZipExportMsg('');
+    setZipExportProgress(`Đang chuẩn bị ${allExamSubs.length} bài...`);
+    try {
+      const res = await exportAllClassesLookupZip(
+        selectedExam,
+        classes,
+        allExamSubs,
+        (done, total) => {
+          setZipExportProgress(`Đang đóng gói ${done}/${total} bài...`);
+        },
+      );
+      triggerBlobDownload(res.blob, res.filename);
+      setZipExportMsg(
+        `Đã tải ${res.filename}: ${res.totalRecords} bài (${res.totalImages} ảnh) thuộc ${res.classCount} lớp.`,
+      );
+    } catch (err) {
+      setZipExportMsg(
+        err instanceof Error ? err.message : 'Lỗi đóng gói file tra cứu .zip.',
+      );
+    } finally {
+      setZipExportProgress('');
+    }
+  };
+
   if (!selectedExam) {
     return (
       <div className="p-6 text-center text-sm text-slate-500 pb-24">
@@ -306,6 +341,23 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
           <UploadCloud className="h-4 w-4" />
           Xuất vào file Excel gốc (SMAS / VnEdu)
         </button>
+
+        {/* 1-File All-Classes Lookup Zip Export */}
+        <button
+          onClick={handleExportAllClassesZip}
+          disabled={allExamSubs.length === 0 || Boolean(zipExportProgress)}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-xs active:bg-slate-800 disabled:opacity-40"
+        >
+          <Archive className="h-4 w-4" />
+          {zipExportProgress ||
+            `Tải gói tra cứu tất cả các lớp (.zip) — ${allExamSubs.length} bài`}
+        </button>
+
+        {zipExportMsg && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+            {zipExportMsg}
+          </div>
+        )}
       </div>
 
       {/* Summary Cards */}
