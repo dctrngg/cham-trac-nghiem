@@ -9,6 +9,7 @@ import {
   extractKeyFromUrlOrText,
   loadBundledClassesWithKey,
 } from './core/encryptedBundle';
+import { gradeSubmission } from './core/grading';
 import { createHk1Tin10Exam, HK1_TIN10_EXAM_ID } from './core/hk1Preset';
 import {
   db,
@@ -167,6 +168,36 @@ export const App: React.FC = () => {
 
   const handleSaveExam = async (exam: Exam) => {
     await db.exams.put(exam);
+    // Automatically re-grade any existing submissions for this exam when answer keys / scoring rules change
+    const existingSubs = await db.submissions
+      .where('examId')
+      .equals(exam.id)
+      .toArray();
+    if (existingSubs.length > 0) {
+      const regraded: Submission[] = existingSubs.map((sub) => {
+        const res = gradeSubmission(
+          exam,
+          sub.examCode,
+          sub.part1Answers,
+          sub.part2Answers,
+          sub.ambiguousItems,
+          {
+            sbd: sub.sbd,
+            manualEdited: sub.flags.includes('manual_edited'),
+          },
+        );
+        return {
+          ...sub,
+          examCode: res.matchedCode || sub.examCode,
+          part1CorrectCount: res.part1CorrectCount,
+          part1Score: res.part1Score,
+          part2Score: res.part2Score,
+          totalScore: res.totalScore,
+          flags: res.flags,
+        };
+      });
+      await db.submissions.bulkPut(regraded);
+    }
     await loadAll();
   };
 
@@ -255,6 +286,7 @@ export const App: React.FC = () => {
           activeExam={activeExam}
           classes={classes}
           classRoom={activeClass}
+          submissions={submissions}
           settings={settings}
           onSelectExam={handleSelectActiveExam}
           onSelectClass={handleSelectActiveClass}

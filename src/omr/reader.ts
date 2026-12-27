@@ -281,10 +281,45 @@ function classifyBubbleGroup(
   const top1 = sorted[0];
   const top2 = sorted[1];
 
+  // Explicit 2-option check (Part II Đ/S): catch double-bubbled items BEFORE blank/contrast checks
+  if (samples.length === 2) {
+    const minBothFilled = Math.max(fillThreshold * 1.55, 0.32);
+    if (
+      top2 &&
+      top1.fillScore >= fillThreshold &&
+      top2.fillScore >= minBothFilled &&
+      top2.fillScore / Math.max(top1.fillScore, 0.001) >= 0.45
+    ) {
+      return { selected: null, status: 'ambiguous' };
+    }
+
+    const diff = top1.fillScore - (top2?.fillScore ?? 0);
+    if (top1.fillScore < fillThreshold * 0.72 || diff < 0.055) {
+      return { selected: null, status: 'blank' };
+    }
+    if (top1.fillScore < fillThreshold || diff < 0.085) {
+      return { selected: top1.label, status: 'ambiguous' };
+    }
+    if (top2 && top2.fillScore >= fillThreshold * 0.85 && diff < ambiguityMargin) {
+      return { selected: top1.label, status: 'ambiguous' };
+    }
+    return { selected: top1.label, status: 'filled' };
+  }
+
   // Median of non-top1 bubbles serves as empty-circle baseline (absorbs faint printed ring/letter bias)
   const restScores = sorted.slice(1).map((s) => s.fillScore).sort((a, b) => a - b);
   const baselineEmpty = restScores.length > 0 ? restScores[Math.floor(restScores.length / 2)] : 0;
   const lift = top1.fillScore - baselineEmpty;
+
+  // Absolute double-mark check for Part I / SBD / CODE (even when top1 - top2 >= ambiguityMargin)
+  if (
+    top2 &&
+    top1.fillScore >= fillThreshold &&
+    top2.fillScore >= Math.max(fillThreshold * 1.45, 0.30) &&
+    top2.fillScore - baselineEmpty >= 0.14
+  ) {
+    return { selected: null, status: 'ambiguous' };
+  }
 
   // Empty if clearly below threshold or negligible contrast over other circles
   if (top1.fillScore < fillThreshold * 0.72 || lift < 0.055) {
@@ -405,7 +440,7 @@ export function processSheetImage(
 
   if (sttMode === 'left2' && sbdRead.digits.every((d) => d === null)) {
     const fallbackRead = readSbdColumns([2, 3, 4, 5, 6, 7]);
-    if (fallbackRead.digits.some((d) => d !== null)) {
+    if (fallbackRead.debugEntries.some((e) => e.status === 'filled')) {
       sbdRead = fallbackRead;
     }
   }

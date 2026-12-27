@@ -18,7 +18,10 @@ import {
   sanitizeFilename,
   triggerBlobDownload,
 } from '../core/excel';
-import { exportScoresIntoOriginalExcel } from '../core/gradebookTemplate';
+import {
+  exportScoresIntoOriginalExcel,
+  matchSubmissionForStudent,
+} from '../core/gradebookTemplate';
 import { computeExamStats, normalizeStt } from '../core/grading';
 import type {
   ClassRoom,
@@ -137,33 +140,35 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
       return { matched: 0, total: 0, missing: [] as ClassRoom['students'] };
     }
     const allExamSubs = submissions.filter((s) => s.examId === selectedExam.id);
-    const scoped = allExamSubs.filter(
-      (s) =>
-        s.classId === selectedExportClass.id ||
-        (!s.classId &&
-          (!s.className ||
-            s.className.toLowerCase() ===
-              selectedExportClass.name.toLowerCase())),
-    );
-    const pool = scoped.length > 0 ? scoped : allExamSubs;
     const missing: ClassRoom['students'] = [];
     let matched = 0;
 
     for (const st of selectedExportClass.students) {
-      const hit = pool.find((s) => {
-        if (st.stt !== undefined && normalizeStt(s.sbd) === st.stt) return true;
-        if (st.sbd && s.sbd.trim().toLowerCase() === st.sbd.trim().toLowerCase()) {
-          return true;
-        }
-        return (
-          s.studentName.trim().toLowerCase() === st.name.trim().toLowerCase()
-        );
-      });
+      const hit = matchSubmissionForStudent(st, selectedExportClass, allExamSubs);
       if (hit) matched++;
       else missing.push(st);
     }
     return { matched, total: selectedExportClass.students.length, missing };
   }, [selectedExportClass, selectedExam, submissions]);
+
+  const duplicateSttCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of examSubs) {
+      const stt = normalizeStt(s.sbd);
+      if (stt === null) continue;
+      const key = `${s.classId || s.className.trim().toLowerCase() || 'none'}::${stt}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+  }, [examSubs]);
+
+  const duplicateSttGroupCount = useMemo(() => {
+    let groups = 0;
+    duplicateSttCounts.forEach((n) => {
+      if (n > 1) groups++;
+    });
+    return groups;
+  }, [duplicateSttCounts]);
 
   const openTemplateExport = () => {
     const preferred =
@@ -466,6 +471,15 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
         );
       })()}
 
+      {duplicateSttGroupCount > 0 && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <span>
+            Phát hiện <strong>{duplicateSttGroupCount} STT</strong> bị quét trùng — bấm vào từng bài để xóa bớt bản cũ (khi xuất Excel hệ thống luôn lấy bài chấm mới nhất).
+          </span>
+        </div>
+      )}
+
       {/* Submissions List */}
       <div className="space-y-2">
         {filteredSubs.length === 0 ? (
@@ -479,6 +493,12 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
             const hasWarning =
               sub.flags.includes('invalid_code') ||
               sub.flags.includes('ambiguous_bubbles');
+            const dupStt = normalizeStt(sub.sbd);
+            const isDuplicate =
+              dupStt !== null &&
+              (duplicateSttCounts.get(
+                `${sub.classId || sub.className.trim().toLowerCase() || 'none'}::${dupStt}`,
+              ) || 0) > 1;
             return (
               <div
                 key={sub.id}
@@ -495,6 +515,11 @@ export const ResultsTab: React.FC<ResultsTabProps> = ({
                     <span className="truncate text-sm font-bold text-slate-900">
                       {sub.studentName || (sub.sbd ? `STT ${sub.sbd}` : 'Chưa điền tên')}
                     </span>
+                    {isDuplicate && (
+                      <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        Trùng
+                      </span>
+                    )}
                     {hasWarning && (
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                     )}

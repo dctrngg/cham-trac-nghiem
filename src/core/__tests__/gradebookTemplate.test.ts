@@ -294,4 +294,64 @@ describe('gradebookTemplate SMAS parser and surgical round-trip exporter', () =>
     expect(outWs['I14']?.v).toBe(8.5);
     expect(outWs['J14']?.f).toBe('ROUND((E14+H14*2+I14*3)/6,1)');
   });
+
+  it('never bleeds scores from another class and always exports the latest duplicate scan', async () => {
+    const buf = buildSyntheticSmasWorkbookBuffer();
+    const [cls] = parseGradebookWorkbook(buf, 'Bang_diem_10A99.xlsx');
+    cls.id = 'cls_smas_10A99';
+
+    // 1. Submissions belonging ONLY to class 10A15 must NOT bleed into 10A99
+    const otherClassSubs: Submission[] = [
+      {
+        id: 'sub_other_1',
+        examId: 'exam1',
+        classId: 'cls_smas_10A15',
+        createdAt: 100,
+        sbd: '01',
+        studentName: 'Học Sinh Một',
+        className: '10A15',
+        examCode: '0284',
+        detectedExamCode: '0284',
+        part1Answers: [],
+        part2Answers: [],
+        part1CorrectCount: 0,
+        part1Score: 0,
+        part2Score: 0,
+        totalScore: 4.25,
+        flags: [],
+        ambiguousItems: [],
+      },
+    ];
+    const noBleed = await exportScoresIntoOriginalExcel(cls, otherClassSubs, 'I', {
+      overwriteExisting: true,
+    });
+    expect(noBleed.filledCount).toBe(0);
+    expect(noBleed.missingStudents.length).toBe(cls.students.length);
+
+    // 2. Duplicate scans in unsorted order must export the latest createdAt score (9.0, not 5.0)
+    const dupSubs: Submission[] = [
+      {
+        ...otherClassSubs[0],
+        id: 'sub_old',
+        classId: 'cls_smas_10A99',
+        className: '10A99',
+        createdAt: 100,
+        totalScore: 5.0,
+      },
+      {
+        ...otherClassSubs[0],
+        id: 'sub_new',
+        classId: 'cls_smas_10A99',
+        className: '10A99',
+        createdAt: 200,
+        totalScore: 9.0,
+      },
+    ];
+    const latestRes = await exportScoresIntoOriginalExcel(cls, dupSubs, 'I', {
+      overwriteExisting: true,
+    });
+    expect(latestRes.filledCount).toBe(1);
+    const outWb = XLSX.read(await latestRes.blob.arrayBuffer(), { type: 'array' });
+    expect(outWb.Sheets['Tin hoc 10A99']['I14']?.v).toBe(9.0);
+  });
 });

@@ -28,6 +28,7 @@ interface ScannerTabProps {
   activeExam: Exam | null;
   classes: ClassRoom[];
   classRoom?: ClassRoom;
+  submissions: Submission[];
   settings: OmrSettings;
   onSelectExam: (id: string) => Promise<void>;
   onSelectClass: (id: string) => Promise<void>;
@@ -68,6 +69,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
   activeExam,
   classes,
   classRoom,
+  submissions,
   settings,
   onSelectExam,
   onSelectClass,
@@ -658,7 +660,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
         className={`relative flex-1 overflow-hidden ${cameraState === 'active' ? 'cursor-pointer' : ''}`}
       >
         <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-full bg-slate-950/80 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
-          v1.8 • {classes.length} lớp
+          v1.9 • {classes.length} lớp
         </div>
         <video
           ref={videoRef}
@@ -811,6 +813,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
           exam={activeExam}
           classRoom={classRoom}
           classes={classes}
+          existingSubmissions={submissions}
           sttMode={settings.sttMode ?? 'left2'}
           onChangeActiveClass={handleModalClassChange}
           onGoToSettings={onGoToSettings}

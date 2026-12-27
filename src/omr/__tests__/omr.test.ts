@@ -376,4 +376,59 @@ describe('OMR v31.0 Engine', () => {
     expect(res.sbd).toBe('05');
     expect(res.examCode).toBe('0284');
   });
+
+  it('flags Part I and Part II double-bubbled answers as ambiguous with null selection', () => {
+    const img = createSyntheticV31Sheet({ rgb: [35, 35, 35] });
+    const fillDarkCircle = (cx: number, cy: number, rad = 7) => {
+      const r2 = rad * rad;
+      for (let y = Math.floor(cy - rad); y <= Math.ceil(cy + rad); y++) {
+        for (let x = Math.floor(cx - rad); x <= Math.ceil(cx + rad); x++) {
+          if ((x - cx) ** 2 + (y - cy) ** 2 <= r2) {
+            const idx = (y * img.width + x) * 4;
+            img.data[idx] = 35;
+            img.data[idx + 1] = 35;
+            img.data[idx + 2] = 35;
+          }
+        }
+      }
+    };
+
+    // Part I Q1 already has B filled -> also fill A heavily (double mark)
+    const p1Spec = PART1_ANCHORS[0];
+    const p1RelY = PART1_ROW_REL_Y_START;
+    const p1Ax =
+      p1Spec.topAnchor.x +
+      (p1Spec.botAnchor.x - p1Spec.topAnchor.x) * p1RelY +
+      PART1_CHOICE_OFFSETS_X[0];
+    const p1Ay =
+      p1Spec.topAnchor.y + (p1Spec.botAnchor.y - p1Spec.topAnchor.y) * p1RelY;
+    fillDarkCircle(p1Ax, p1Ay, 7);
+
+    // Part II Q1a already has Đ filled -> also fill S heavily (double mark)
+    const p2Spec = PART2_ANCHORS[0];
+    const p2RelY = PART2_ROW_REL_Y_START;
+    const p2Sx =
+      p2Spec.topAnchor.x +
+      (p2Spec.botAnchor.x - p2Spec.topAnchor.x) * p2RelY +
+      PART2_CHOICE_OFFSETS_X[1];
+    const p2Sy =
+      p2Spec.topAnchor.y + (p2Spec.botAnchor.y - p2Spec.topAnchor.y) * p2RelY;
+    fillDarkCircle(p2Sx, p2Sy, 7);
+
+    const res = processSheetImage(img.data, img.width, img.height, {
+      part1Count: 24,
+      part2Count: 4,
+      fillThreshold: 0.21,
+      ambiguityMargin: 0.08,
+      offsetX: 0,
+      offsetY: 0,
+      sttMode: 'left2',
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.ambiguousItems).toContain('I.1');
+    expect(res.ambiguousItems).toContain('II.1a');
+    expect(res.part1Answers[0]).toBeNull();
+    expect(res.part2Answers[0].a).toBeNull();
+  });
 });

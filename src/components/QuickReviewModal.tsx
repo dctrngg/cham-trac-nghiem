@@ -37,6 +37,7 @@ interface QuickReviewModalProps {
   exam: Exam;
   classRoom?: ClassRoom;
   classes?: ClassRoom[];
+  existingSubmissions?: Submission[];
   sttMode?: SttMode;
   onChangeActiveClass?: (classId: string) => void;
   onGoToSettings?: () => void;
@@ -63,6 +64,7 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
   exam,
   classRoom,
   classes,
+  existingSubmissions,
   sttMode = 'left2',
   onChangeActiveClass,
   onGoToSettings,
@@ -243,12 +245,60 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
     setManualEdited(true);
   };
 
+  const duplicateMatch = useMemo(() => {
+    if (target.mode !== 'new' || !existingSubmissions || !sbd.trim()) {
+      return undefined;
+    }
+    const targetStt = normalizeStt(sbd);
+    return existingSubmissions.find((s) => {
+      if (s.examId !== exam.id) return false;
+      const sameClass =
+        (s.classId && selectedClassId && s.classId === selectedClassId) ||
+        (!s.classId && !selectedClassId);
+      if (!sameClass) return false;
+      const sStt = normalizeStt(s.sbd);
+      if (targetStt !== null && sStt !== null) {
+        return sStt === targetStt;
+      }
+      return s.sbd.trim() === sbd.trim();
+    });
+  }, [target.mode, existingSubmissions, exam.id, selectedClassId, sbd]);
+
   const handleConfirmSave = async () => {
+    if (
+      !gradeResult.hasKey &&
+      !window.confirm(
+        'Mã đề hiện chưa khớp đáp án (điểm đang là 0đ). Bạn vẫn muốn lưu bài này?',
+      )
+    ) {
+      return;
+    }
+
+    if (
+      !sbd.trim() &&
+      !studentName.trim() &&
+      !window.confirm(
+        'Phiếu này đang trống STT và Họ tên nên chưa thể tự ghép vào file Excel lớp. Bạn vẫn muốn lưu?',
+      )
+    ) {
+      return;
+    }
+
+    let saveId = initial.id;
+    if (target.mode === 'new' && duplicateMatch) {
+      const ok = window.confirm(
+        `STT ${sbd.trim()} (${studentName.trim() || duplicateMatch.studentName || 'HS'}) đã có bài chấm trước đó (${duplicateMatch.totalScore} đ).\n\nBấm OK để LƯU ĐÈ (thay bài cũ bằng ${gradeResult.totalScore} đ).\nBấm Hủy để quay lại kiểm tra.`,
+      );
+      if (!ok) return;
+      saveId = duplicateMatch.id;
+    }
+
     setSaving(true);
     setSaveError('');
     try {
       const finalSub: Submission = {
         ...initial,
+        id: saveId,
         classId: selectedClassId || initial.classId || activeClassRoom?.id,
         sbd: sbd.trim(),
         studentName: studentName.trim(),
@@ -512,6 +562,15 @@ export const QuickReviewModal: React.FC<QuickReviewModalProps> = ({
                     Không thấy STT {sbd.trim() || '--'} trong lớp {activeClassRoom?.name || ''}
                   </span>
                 )}
+              </div>
+            )}
+
+            {duplicateMatch && (
+              <div className="flex items-start gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-900">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>
+                  Học sinh này đã có bài chấm trước đó ({duplicateMatch.totalScore} đ). Khi bấm Lưu sẽ hỏi lưu đè thay bài cũ để tránh trùng.
+                </span>
               </div>
             )}
 

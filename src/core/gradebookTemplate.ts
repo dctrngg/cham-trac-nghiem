@@ -324,20 +324,22 @@ export interface RoundTripExportResult {
   usedFallbackXls: boolean;
 }
 
-function matchSubmissionForStudent(
+export function matchSubmissionForStudent(
   student: StudentEntry,
   classRoom: ClassRoom,
   submissions: Submission[],
 ): Submission | undefined {
-  // Prefer submissions explicitly assigned to this class, or unscoped submissions
-  const scoped = submissions.filter(
-    (s) =>
-      s.classId === classRoom.id ||
-      (!s.classId &&
-        (!s.className ||
-          s.className.toLowerCase() === classRoom.name.toLowerCase())),
-  );
-  const pool = scoped.length > 0 ? scoped : submissions;
+  // Strictly scope to this class (or unscoped submissions with no class set) and pick latest scan first
+  const pool = submissions
+    .filter(
+      (s) =>
+        s.classId === classRoom.id ||
+        (!s.classId &&
+          (!s.className?.trim() ||
+            s.className.trim().toLowerCase() ===
+              classRoom.name.trim().toLowerCase())),
+    )
+    .sort((a, b) => b.createdAt - a.createdAt);
 
   // Match by normalized STT first
   if (student.stt !== undefined) {
